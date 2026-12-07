@@ -74,8 +74,9 @@ Phase-1 subset, read-only. Root package `Hd5_Spot`, crate/GPR `hd5_spot`.
 
 ## 4. Verification
 
-`alr build`, `tests.gpr` drivers (synthetic superblocks, object-header
-walk, chunked plan, temp-file round-trip, C open/read/close),
+`alr build`, AUnit suites via `alr test` (Superblock + Streaming: synthetic
+superblocks, object-header walk, chunked plan, temp-file round-trip with
+offset-0 regression, C open/read/close),
 `gnatprove --mode=silver --level=2` with zero unproved checks.
 End-to-end oracle checks against files produced by third-party HDF5
 tooling arrive with group traversal (ROADMAP v0.3.0); until then every

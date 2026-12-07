@@ -1,6 +1,6 @@
 name = "hd5_spot"
 description = "Pure-Ada HDF5 reader (SPARK Silver) with a C API."
-version = "0.1.0"
+version = "0.2.0"
 tags = ["hdf5", "hd5", "spark", "scientific-data"]
 licenses = "Apache-2.0"
 website = "https://github.com/RyansOpenSourceRice/HD5_spot"
@@ -11,3 +11,14 @@ maintainers-logins = ["RyansOpenSourceRice"]
 
 [[depends-on]]
 gnatprove = "^16.1.0"
+
+[[depends-on]]
+aunit = "^26.0.0"
+
+[[actions]]
+type    = "test"
+command = ["alr", "exec", "--", "gprbuild", "-P", "tests/tests.gpr"]
+
+[[actions]]
+type    = "test"
+command = ["./bin/test_runner"]
