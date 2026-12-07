@@ -61,8 +61,14 @@ jobs:
           alr -n build
           alr exec -- gprbuild -P examples/examples.gpr
 
-      - name: AUnit suites
+      - name: AUnit suites (23 routines)
         run: alr -n test
+
+      - name: E2E oracle (needs hdf5-tools)
+        run: |
+          sudo apt-get update -y -q
+          sudo apt-get install -y -q hdf5-tools
+          alr exec -- ./tests/e2e_oracle.sh
 
       - name: GNATprove Silver
         run: alr exec -- gnatprove -P hd5_spot.gpr --mode=silver --level=2 --checks-as-errors=on

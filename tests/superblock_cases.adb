@@ -57,19 +57,26 @@ package body Superblock_Cases is
 
    procedure Test_V0_Parses (T : in out Case_T) is
       pragma Unreferenced (T);
-      Head : Byte_Buffer (1 .. 512) := [others => 0];
+      Head : Byte_Buffer (1 .. 512);
       View : Superblock_View;
       Error : Error_Kind;
+
+      procedure Make_V0 (H : out Byte_Buffer) is
+      begin
+         H := [others => 0];
+         H (1 .. 8) := Signature;
+         H (9) := 0;
+         H (14) := 8;
+         H (15) := 8;
+         Put_LE64 (H, 25, 0);
+         Put_LE64 (H, 33, Unsigned_64'Last);
+         Put_LE64 (H, 41, 2048);
+         Put_LE64 (H, 49, 0);
+         Put_LE64 (H, 57, 0);
+         Put_LE64 (H, 65, 800);
+      end Make_V0;
    begin
-      Head (1 .. 8) := Signature;
-      Head (9) := 0;
-      Head (14) := 8;
-      Head (15) := 8;
-      Put_LE64 (Head, 25, 0);
-      Put_LE64 (Head, 33, Unsigned_64'Last);
-      Put_LE64 (Head, 41, 2048);
-      Put_LE64 (Head, 49, 0);
-      Put_LE64 (Head, 57, 800);
+      Make_V0 (Head);
       Parse (Head, Head'First, View, Error);
       Assert (Error = None, "v0 parses, got " & Error'Image);
       Assert (View.Version = 0, "version 0");

@@ -5,7 +5,34 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-07
+## [0.3.0] - 2026-12-07
+
+### Added
+
+- Old-style group traversal: `Hd5_Spot.Symbol` (symbol-table message,
+  B-tree v1, SNOD, local heap, heap names) plus `Hd5_Spot.Groups`
+  orchestration (bounded listing, `/a/b` path resolution, Not_Found).
+- C API: `hd5_list_names` (+ `HD5_NOT_FOUND` = 13, appended so existing
+  codes are stable) and the public `include/hd5_spot.h` (documents the
+  `adainit`/`adafinal` requirement for static linking).
+- Examples `list_group`, `read_dataset` (raw elements to stdout).
+- E2E oracle (`tests/e2e_oracle.sh` + `tests/e2e_c_smoke.c`): `h5import`
+  fixtures (LE int, nested LE float, BE, chunked), listings and bytes
+  diffed against `h5ls`/`h5dump`, C smoke through the public header.
+- AUnit `Symbol` suite (6 routines, 23 total).
+
+### Fixed
+
+- Version-1 object-header prefix is 16 bytes (was 12); messages are
+  8-byte aligned with padding in the stored size.
+- Version-0 superblock root resolves through the root symbol-table
+  entry's header address (was: name offset).
+- Version-3/4 contiguous layout is `version, class, address` (no
+  dimensionality byte); dataspace dimensions are length-sized,
+  currents-then-maxima.
+- `Read_At` at offset 0 and header reads near EOF: prefix-first
+  sizing; new `Not_Found` error kind.
+- Scorecard action SHA corrected (v2.6.0).
 
 ### Added
 

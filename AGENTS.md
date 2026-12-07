@@ -8,6 +8,7 @@ Instructions for agentic coding contributors (humans: see README.md).
 alr build
 alr test
 alr exec -- gprbuild -P examples/examples.gpr
+alr exec -- ./tests/e2e_oracle.sh   # needs h5import h5dump h5ls
 alr exec -- gnatprove -P hd5_spot.gpr --mode=silver --level=2 --checks-as-errors=on
 ```
 

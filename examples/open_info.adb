@@ -6,7 +6,6 @@
 
 with Ada.Command_Line; use Ada.Command_Line;
 with Ada.Text_IO; use Ada.Text_IO;
-with Interfaces; use Interfaces;
 with Hd5_Spot; use Hd5_Spot;
 with Hd5_Spot.Superblock; use Hd5_Spot.Superblock;
 with Hd5_Spot.Stream_File;

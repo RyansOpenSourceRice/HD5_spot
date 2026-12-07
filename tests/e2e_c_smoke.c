@@ -1,0 +1,95 @@
+/* Copyright 2026 Ryan
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * C smoke test: open the E2E fixture, list the root group, read the
+ * superblock. Exit nonzero on any mismatch.
+ *
+ * NOTE (static linking): the Ada runtime needs elaboration. When this
+ * file is built through the c_smoke GPR project, gprbind generates
+ * adainit/adafinal and links them in; call them as below. The same
+ * two calls are required by any C program statically linking the
+ * library (see README).
+ */
+
+#include <stdio.h>
+#include <string.h>
+#include "hd5_spot.h"
+
+extern void adainit(void);
+extern void adafinal(void);
+
+int run(const char *path);
+
+int main(int argc, char **argv) {
+  int rc;
+  int count = 0;
+  char buf[1024];
+  unsigned char version = 0;
+  unsigned long long eof_at = 0, root_at = 0;
+
+  if (argc != 2) {
+    fprintf(stderr, "usage: e2e_c_smoke <fixture.h5>\n");
+    return 2;
+  }
+  adainit();
+  rc = run(argv[1]);
+  adafinal();
+  return rc;
+}
+
+int run(const char *path) {
+  int h = -1;
+  int rc;
+  int count = 0;
+  char buf[1024];
+  unsigned char version = 0;
+  unsigned long long eof_at = 0, root_at = 0;
+
+  rc = hd5_open(path, &h);
+  if (rc != HD5_OK || h <= 0) {
+    fprintf(stderr, "open: %s\n", hd5_last_error());
+    return 1;
+  }
+  rc = hd5_superblock(h, &version, &eof_at, &root_at);
+  if (rc != HD5_OK || (version != 0 && version != 2 && version != 3)) {
+    fprintf(stderr, "superblock: %s\n", hd5_last_error());
+    return 1;
+  }
+  rc = hd5_list_names(h, "/", buf, sizeof buf, &count);
+  if (rc != HD5_OK || count != 4) {
+    fprintf(stderr, "list: %s (count=%d)\n", hd5_last_error(), count);
+    return 1;
+  }
+  {
+    /* NUL-separated segments: strstr cannot see past the first NUL,
+     * so walk them with strcmp. */
+    const char *p = buf;
+    int found_i32 = 0, found_grp = 0;
+    for (int i = 0; i < count; i++) {
+      if (strcmp(p, "dset_i32") == 0) {
+        found_i32 = 1;
+      }
+      if (strcmp(p, "grp") == 0) {
+        found_grp = 1;
+      }
+      p += strlen(p) + 1;
+    }
+    if (!found_i32 || !found_grp) {
+      fprintf(stderr, "list content wrong\n");
+      return 1;
+    }
+  }
+  /* Missing group resolves to NOT_FOUND, never a crash. */
+  rc = hd5_list_names(h, "/nope", buf, sizeof buf, &count);
+  if (rc != HD5_NOT_FOUND) {
+    fprintf(stderr, "missing group: rc=%d\n", rc);
+    return 1;
+  }
+  rc = hd5_close(h);
+  if (rc != HD5_OK) {
+    fprintf(stderr, "close: %s\n", hd5_last_error());
+    return 1;
+  }
+  printf("C smoke OK (superblock v%u, root has %d links)\n", version, 4);
+  return 0;
+}

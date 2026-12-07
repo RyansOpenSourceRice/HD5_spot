@@ -29,6 +29,7 @@ package Hd5_Spot.C_API is
    HD5_NOT_OPEN    : constant int := 10;
    HD5_BAD_HANDLE  : constant int := 11;
    HD5_TOO_MANY    : constant int := 12;
+   HD5_NOT_FOUND   : constant int := 13;
 
    function To_C_Error (E : Error_Kind) return int;
 
@@ -64,5 +65,15 @@ package Hd5_Spot.C_API is
    --  Valid until the next Hd5_* call; never NULL.
    function Hd5_Last_Error return Interfaces.C.Strings.chars_ptr;
    pragma Export (C, Hd5_Last_Error, "hd5_last_error");
+
+   --  List a group's links: NUL-separated names in Buf, *Count names.
+   --  HD5_NO_SPACE when Cap is short (Count still reports the total).
+   function Hd5_List_Names
+     (H     : int;
+      Path  : Interfaces.C.Strings.chars_ptr;
+      Buf   : System.Address;
+      Cap   : size_t;
+      Count : access int) return int;
+   pragma Export (C, Hd5_List_Names, "hd5_list_names");
 
 end Hd5_Spot.C_API;
