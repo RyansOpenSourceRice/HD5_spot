@@ -56,14 +56,13 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/alr" --version
 
-      - name: Build library
-        run: alr -n build
-
-      - name: Build and run tests
+      - name: Build library and examples
         run: |
-          alr exec -- gprbuild -P tests/tests.gpr
-          ./bin/test_superblock
-          ./bin/test_streaming
+          alr -n build
+          alr exec -- gprbuild -P examples/examples.gpr
+
+      - name: AUnit suites
+        run: alr -n test
 
       - name: GNATprove Silver
         run: alr exec -- gnatprove -P hd5_spot.gpr --mode=silver --level=2 --checks-as-errors=on

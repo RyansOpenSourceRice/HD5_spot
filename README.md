@@ -33,15 +33,16 @@ is SPARK Silver plus tests — not the end state.
 
 ```text
 src/        library (Hd5_Spot + Superblock/Dataset/Stream_File/Writer/C_API)
-tests/      superblock + streaming drivers (tests.gpr)
-examples/   open_info / read_chunk / stream_sum (examples.gpr, ROADMAP v0.2.0)
+tests/      AUnit suites (Superblock, Streaming) + text runner (tests.gpr)
+examples/   open_info / read_chunk / stream_sum (examples.gpr)
 ```
 
 ## Build / test / prove
 
 ```sh
 alr build
-gprbuild -P tests/tests.gpr && ./bin/test_superblock && ./bin/test_streaming
+alr test
+alr exec -- gprbuild -P examples/examples.gpr
 alr exec -- gnatprove -P hd5_spot.gpr --mode=silver --level=2 --checks-as-errors=on
 ```
 

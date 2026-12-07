@@ -5,6 +5,22 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
+### Added
+
+- AUnit suites (`Superblock`, `Streaming`: 11 routines) with a text
+  reporter runner; `alr test` builds and runs them.
+- Three single-file examples: `open_info`, `read_chunk`, `stream_sum`.
+
+### Fixed
+
+- `Stream_File.Read_At` at offset 0 raised `Constraint_Error`
+  (`Positive_Count (0)`); index now advances in 64 bits. Regression
+  covered by the `zero-offset read` routine.
+
+## [0.1.0] - 2026-12-07
+
 ### Added
 
 - Phase-1 subset scaffold: `Hd5_Spot` root types, `Superblock` (v0/v2/v3),
@@ -15,10 +31,3 @@ Format follows Keep a Changelog; versioning follows SemVer.
   GOVERNANCE, CITATION.cff, SECURITY, AGENTS, THIRD_PARTY_NOTICES,
   project ontology, CI (pre-commit gate, build-test-prove, sast,
   Scorecard).
-
-## [0.1.0] - 2026-12-07
-
-### Added
-
-- Initial public commit. Early-build subset, read-only; writer returns
-  `Unsupported`. See README early-build notice and ROADMAP.

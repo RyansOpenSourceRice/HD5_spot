@@ -54,7 +54,11 @@ pref:M_V010 a pref:Milestone ;
     pref:status "in-progress" .
 
 pref:M_V020 a pref:Milestone ;
-    rdfs:label "v0.2.0 AUnit + examples" ;
+    rdfs:label "v0.2.0 AUnit + examples + alr test" ;
+    pref:status "complete" .
+
+pref:M_V030 a pref:Milestone ;
+    rdfs:label "v0.3.0 group traversal + E2E oracle" ;
     pref:status "not-started" .
 
 pref:D_StreamingFirst a pref:Decision ;

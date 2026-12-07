@@ -6,7 +6,8 @@ Instructions for agentic coding contributors (humans: see README.md).
 
 ```sh
 alr build
-gprbuild -P tests/tests.gpr && ./bin/test_superblock && ./bin/test_streaming
+alr test
+alr exec -- gprbuild -P examples/examples.gpr
 alr exec -- gnatprove -P hd5_spot.gpr --mode=silver --level=2 --checks-as-errors=on
 ```
 
