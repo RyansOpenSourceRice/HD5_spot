@@ -3,3 +3,32 @@
 
 # Ada Library Information
 *.ali
+
+# GNAT build artefacts
+/obj/
+/lib/
+/bin/
+*.stdout
+*.stderr
+
+# Alire workspace and generated config
+/alire/
+*.lock
+/config/
+
+# Test and smoke artefacts
+test_stream_tmp.bin
+
+# GNATprove
+/gnatprove/
+*.spark
+
+# Editor / OS
+.vscode/
+*.swp
+*~
+.DS_Store
+
+# Demo / oracle outputs
+*.h5
+results.sarif

@@ -1,0 +1,180 @@
+--  Copyright 2026 Ryan
+--  SPDX-License-Identifier: Apache-2.0
+
+pragma SPARK_Mode (Off);
+
+with System.Address_To_Access_Conversions;
+with System.Storage_Elements;
+with Hd5_Spot.Stream_File;
+with Hd5_Spot.Superblock;
+
+package body Hd5_Spot.C_API is
+
+   package U8_Overlay is
+     new System.Address_To_Access_Conversions (Unsigned_8);
+
+   use type System.Address;
+   use Interfaces.C.Strings;
+
+   Msg : aliased char_array := [0 .. 127 => nul];
+   --  Static error text; overwritten on every call.
+
+   procedure Note (E : Error_Kind) is
+      Text : constant String := E'Image;
+      N    : constant Natural := Natural'Min (Text'Length, 127);
+   begin
+      Msg := [others => nul];
+      for I in 1 .. N loop
+         Msg (size_t (I - 1)) := To_C (Text (Text'First + I - 1));
+      end loop;
+   end Note;
+
+   function To_C_Error (E : Error_Kind) return int is
+     (case E is
+        when None         => HD5_OK,
+        when Truncated    => HD5_TRUNCATED,
+        when Bad_Signature => HD5_BAD_SIG,
+        when Bad_Version  => HD5_BAD_VERSION,
+        when Bad_Offset   => HD5_BAD_OFFSET,
+        when Bad_Checksum => HD5_BAD_SUM,
+        when Bad_Layout   => HD5_BAD_LAYOUT,
+        when Unsupported  => HD5_UNSUPPORTED,
+        when No_Space     => HD5_NO_SPACE,
+        when Io_Error     => HD5_IO_ERROR,
+        when Not_Open     => HD5_NOT_OPEN,
+        when Bad_Handle   => HD5_BAD_HANDLE,
+        when Too_Many_Open => HD5_TOO_MANY);
+
+   function In_Table (H : int) return Boolean is
+     (H >= 1 and then H <= int (Max_Open_Files)
+      and then Hd5_Spot.Stream_File.Is_Open (Hd5_Spot.Stream_File.Handle (H)));
+
+   function Hd5_Open
+     (Path  : Interfaces.C.Strings.chars_ptr;
+      H_Out : access int) return int
+   is
+      H : Hd5_Spot.Stream_File.Handle;
+      E : Error_Kind;
+   begin
+      if Path = Null_Ptr or else H_Out = null then
+         Note (Bad_Handle);
+         return HD5_BAD_HANDLE;
+      end if;
+      begin
+         Hd5_Spot.Stream_File.Open_Read (Value (Path), H, E);
+      exception
+         when others =>
+            E := Io_Error;
+      end;
+      Note (E);
+      if E = None then
+         H_Out.all := int (H);
+      end if;
+      return To_C_Error (E);
+   end Hd5_Open;
+
+   function Hd5_Close (H : int) return int is
+   begin
+      if H < 1 or else H > int (Max_Open_Files) then
+         Note (Bad_Handle);
+         return HD5_BAD_HANDLE;
+      end if;
+      Hd5_Spot.Stream_File.Close (Hd5_Spot.Stream_File.Handle (H));
+      Note (None);
+      return HD5_OK;
+   exception
+      when others =>
+         Note (Io_Error);
+         return HD5_IO_ERROR;
+   end Hd5_Close;
+
+   function Hd5_Read_At
+     (H      : int;
+      Offset : unsigned_long_long;
+      Buf    : System.Address;
+      Len    : size_t) return int
+   is
+      use System.Storage_Elements;
+      N   : constant Natural := Natural (Len);
+      Tmp : Byte_Buffer (1 .. Buffer_Index (Max_Read_Chunk));
+      E   : Error_Kind;
+   begin
+      if Buf = System.Null_Address then
+         Note (Bad_Handle);
+         return HD5_BAD_HANDLE;
+      end if;
+      if Len = 0 or else Len > size_t (Max_Read_Chunk) then
+         Note (No_Space);
+         return HD5_NO_SPACE;
+      end if;
+      if not In_Table (H) then
+         Note ((if H >= 1 and then H <= int (Max_Open_Files)
+                then Not_Open else Bad_Handle));
+         return (if H >= 1 and then H <= int (Max_Open_Files)
+                 then HD5_NOT_OPEN else HD5_BAD_HANDLE);
+      end if;
+      begin
+         Hd5_Spot.Stream_File.Read_At
+           (Hd5_Spot.Stream_File.Handle (H),
+            File_Offset (Offset), Tmp (1 .. Buffer_Index (N)), E);
+      exception
+         when others =>
+            E := Io_Error;
+      end;
+      Note (E);
+      if E /= None then
+         return To_C_Error (E);
+      end if;
+      for I in 1 .. N loop
+         U8_Overlay.To_Pointer
+           (Buf + Storage_Offset (I - 1)).all := Tmp (Buffer_Index (I));
+      end loop;
+      return HD5_OK;
+   end Hd5_Read_At;
+
+   function Hd5_Superblock
+     (H       : int;
+      Version : access unsigned_char;
+      Eof_At  : access unsigned_long_long;
+      Root_At : access unsigned_long_long) return int
+   is
+      Head : Byte_Buffer (1 .. Buffer_Index (512));
+      Super : Hd5_Spot.Superblock.Superblock_View;
+      E : Error_Kind;
+   begin
+      if Version = null or else Eof_At = null or else Root_At = null then
+         Note (Bad_Handle);
+         return HD5_BAD_HANDLE;
+      end if;
+      if not In_Table (H) then
+         Note ((if H >= 1 and then H <= int (Max_Open_Files)
+                then Not_Open else Bad_Handle));
+         return (if H >= 1 and then H <= int (Max_Open_Files)
+                 then HD5_NOT_OPEN else HD5_BAD_HANDLE);
+      end if;
+      begin
+         Hd5_Spot.Stream_File.Read_At
+           (Hd5_Spot.Stream_File.Handle (H), 0, Head, E);
+         if E = None then
+            Hd5_Spot.Superblock.Parse (Head, Head'First, Super, E);
+         end if;
+      exception
+         when others =>
+            E := Io_Error;
+      end;
+      Note (E);
+      if E /= None then
+         return To_C_Error (E);
+      end if;
+      Version.all := unsigned_char (Super.Version);
+      Eof_At.all := unsigned_long_long (Super.End_Of_File_Address);
+      Root_At.all := unsigned_long_long (Super.Root_Header_Address);
+      return HD5_OK;
+   end Hd5_Superblock;
+
+   function Hd5_Last_Error return Interfaces.C.Strings.chars_ptr is
+   begin
+      return To_Chars_Ptr (Msg'Unchecked_Access);
+   end Hd5_Last_Error;
+
+end Hd5_Spot.C_API;

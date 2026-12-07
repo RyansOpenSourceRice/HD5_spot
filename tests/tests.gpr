@@ -1,0 +1,26 @@
+--  Copyright 2026 Ryan
+--  SPDX-License-Identifier: Apache-2.0
+--
+--  tests.gpr - AUnit-era test drivers (plain harness for v0.1.0;
+--  AUnit migration is ROADMAP v0.2.0).
+
+with "../hd5_spot.gpr";
+
+project Tests is
+
+   for Source_Dirs use (".");
+   for Object_Dir use "../obj/tests";
+   for Exec_Dir use "../bin";
+   for Main use ("test_superblock.adb", "test_streaming.adb");
+   for Create_Missing_Dirs use "True";
+
+   package Compiler is
+      for Default_Switches ("Ada") use
+        ("-gnat2022", "-gnatwa", "-gnata", "-gnato", "-O2");
+   end Compiler;
+
+   package Builder is
+      for Default_Switches ("Ada") use ("-s");
+   end Builder;
+
+end Tests;

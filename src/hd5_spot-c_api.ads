@@ -1,0 +1,68 @@
+--  Copyright 2026 Ryan
+--  SPDX-License-Identifier: Apache-2.0
+--
+--  C-callable API for Hd5_Spot. SPARK_Mode is Off at this boundary:
+--  C pointers, exceptions from the OS, and process-global error text
+--  are outside the SPARK subset. All parsing stays in the SPARK units;
+--  this package only marshals. No Ada exception ever crosses into C:
+--  every wrapper catches all exceptions and returns an error code.
+--  Rationale recorded in DESIGN.md.
+
+pragma SPARK_Mode (Off);
+
+with Interfaces.C; use Interfaces.C;
+with Interfaces.C.Strings;
+with System;
+
+package Hd5_Spot.C_API is
+
+   HD5_OK          : constant int := 0;
+   HD5_TRUNCATED   : constant int := 1;
+   HD5_BAD_SIG     : constant int := 2;
+   HD5_BAD_VERSION : constant int := 3;
+   HD5_BAD_OFFSET  : constant int := 4;
+   HD5_BAD_SUM     : constant int := 5;
+   HD5_BAD_LAYOUT  : constant int := 6;
+   HD5_UNSUPPORTED : constant int := 7;
+   HD5_NO_SPACE    : constant int := 8;
+   HD5_IO_ERROR    : constant int := 9;
+   HD5_NOT_OPEN    : constant int := 10;
+   HD5_BAD_HANDLE  : constant int := 11;
+   HD5_TOO_MANY    : constant int := 12;
+
+   function To_C_Error (E : Error_Kind) return int;
+
+   --  Open a file for streaming reads. On success *H_Out holds a
+   --  handle for the other calls. Path is NUL-terminated UTF-8.
+   function Hd5_Open
+     (Path  : Interfaces.C.Strings.chars_ptr;
+      H_Out : access int) return int;
+   pragma Export (C, Hd5_Open, "hd5_open");
+
+   function Hd5_Close (H : int) return int;
+   pragma Export (C, Hd5_Close, "hd5_close");
+
+   --  Read Len bytes at absolute Offset into Buf. Short reads and
+   --  zero lengths are errors; size reads from parsed metadata.
+   function Hd5_Read_At
+     (H      : int;
+      Offset : unsigned_long_long;
+      Buf    : System.Address;
+      Len    : size_t) return int;
+   pragma Export (C, Hd5_Read_At, "hd5_read_at");
+
+   --  Parse the superblock: version, end-of-file address,
+   --  root-group object-header address. Null out-pointers rejected.
+   function Hd5_Superblock
+     (H       : int;
+      Version : access unsigned_char;
+      Eof_At  : access unsigned_long_long;
+      Root_At : access unsigned_long_long) return int;
+   pragma Export (C, Hd5_Superblock, "hd5_superblock");
+
+   --  Human-readable text for the last error on this thread's calls.
+   --  Valid until the next Hd5_* call; never NULL.
+   function Hd5_Last_Error return Interfaces.C.Strings.chars_ptr;
+   pragma Export (C, Hd5_Last_Error, "hd5_last_error");
+
+end Hd5_Spot.C_API;

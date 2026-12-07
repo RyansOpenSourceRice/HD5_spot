@@ -1,0 +1,62 @@
+@prefix pref: <https://github.com/RyansOpenSourceRice/HD5_spot/onto#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+pref: a owl:Ontology ;
+    rdfs:label "HD5_spot project ontology" ;
+    owl:versionInfo "0.1.0" .
+
+pref:Project a owl:Class ;
+    skos:prefLabel "Project" ;
+    skos:definition "The HD5_spot library itself."^^xsd:string .
+
+pref:Component a owl:Class ;
+    skos:prefLabel "Component" ;
+    skos:definition "A logical part of the library."^^xsd:string .
+
+pref:Milestone a owl:Class ;
+    skos:prefLabel "Milestone" ;
+    skos:definition "A roadmap phase. ROADMAP.md is generated from these nodes."^^xsd:string .
+
+pref:Decision a owl:Class ;
+    skos:prefLabel "Decision" ;
+    skos:definition "A design decision. DESIGN.md is generated from these nodes."^^xsd:string .
+
+pref:HD5_Spot a pref:Project ;
+    rdfs:label "HD5_spot" ;
+    pref:status "in-development" .
+
+pref:Superblock a pref:Component ;
+    rdfs:label "Superblock parser (v0/v2/v3)" ;
+    pref:state "in-progress" .
+
+pref:DatasetLocate a pref:Component ;
+    rdfs:label "Dataset locator (v1 header, contiguous LE)" ;
+    pref:state "in-progress" .
+
+pref:StreamBackend a pref:Component ;
+    rdfs:label "Stream_File backend + C API" ;
+    pref:state "in-progress" .
+
+pref:Writer a pref:Component ;
+    rdfs:label "Writer (stubbed until v0.4.0)" ;
+    pref:state "planned" .
+
+pref:GroupTraversal a pref:Component ;
+    rdfs:label "Group traversal + attributes (v0.3.0)" ;
+    pref:state "planned" .
+
+pref:M_V010 a pref:Milestone ;
+    rdfs:label "v0.1.0 subset scaffold" ;
+    pref:status "in-progress" .
+
+pref:M_V020 a pref:Milestone ;
+    rdfs:label "v0.2.0 AUnit + examples" ;
+    pref:status "not-started" .
+
+pref:D_StreamingFirst a pref:Decision ;
+    rdfs:label "Streaming-first, no whole-file loads" ;
+    pref:rationale "The 500 TiB scale goal must hold from day one." .
