@@ -2,7 +2,7 @@
 # Copyright 2026 Ryan
 # SPDX-License-Identifier: Apache-2.0
 #
-# End-to-end oracle for hd5_spot v0.6.1: build fixtures with h5import
+# End-to-end oracle for hd5_spot v0.6.2: build fixtures with h5import
 # and h5py, then check list_group / read_dataset / list_attrs /
 # read_attr against h5ls / h5dump.
 # Needs: h5import h5dump h5ls alr gprbuild gcc-able toolchain,
@@ -253,7 +253,7 @@ else
 fi
 
 # 8. chunked reads: single plus multi (rank 1 and 2) match,
-#    filtered refuses.
+#    shuffle/deflate filtered match, unknown filters refuse.
 if command -v python3 >/dev/null 2>&1; then
   cat > "$TMP/mkchunk.py" <<PY
 import h5py
@@ -271,7 +271,19 @@ with h5py.File(os.path.join(tmp, "chunkR1.h5"), 'w', libver='earliest') as f:
     d[...] = np.arange(1,25, dtype='<i4')
 with h5py.File(os.path.join(tmp, "chunkF.h5"), 'w', libver='earliest') as f:
     d = f.create_dataset('cdata', (8,8), dtype='<i4', chunks=(4,4),
-                         compression='gzip')
+                         compression='gzip', compression_opts=6)
+    d[...] = np.arange(64, dtype='<i4').reshape(8,8)
+with h5py.File(os.path.join(tmp, "chunkSH.h5"), 'w', libver='earliest') as f:
+    d = f.create_dataset('cdata', (8,8), dtype='<i4', chunks=(4,4),
+                         shuffle=True)
+    d[...] = np.arange(64, dtype='<i4').reshape(8,8)
+with h5py.File(os.path.join(tmp, "chunkSG.h5"), 'w', libver='earliest') as f:
+    d = f.create_dataset('cdata', (8,8), dtype='<i4', chunks=(4,4),
+                         compression='gzip', compression_opts=9, shuffle=True)
+    d[...] = np.arange(64, dtype='<i4').reshape(8,8)
+with h5py.File(os.path.join(tmp, "chunkU.h5"), 'w', libver='earliest') as f:
+    d = f.create_dataset('cdata', (8,8), dtype='<i4', chunks=(4,4),
+                         fletcher32=True)
     d[...] = np.arange(64, dtype='<i4').reshape(8,8)
 PY
   E2E_TMP="$TMP" python3 "$TMP/mkchunk.py" >/dev/null
@@ -301,10 +313,37 @@ PY
   else
     no "rank-1 multi-chunk bytes match"
   fi
-  if "$BIN/read_dataset" "$TMP/chunkF.h5" /cdata 2>&1 | grep -q UNSUPPORTED; then
-    ok "filtered refused"
+  "$BIN/read_dataset" "$TMP/chunkF.h5" /cdata > "$TMP/got_chunkF.bin" || {
+    no "deflate read runs"
+  }
+  python3 -c "import h5py,numpy as np,sys; f=h5py.File('$TMP/chunkF.h5','r'); sys.stdout.buffer.write(f['cdata'][...].tobytes())" > "$TMP/want_chunkF.bin"
+  if cmp -s "$TMP/got_chunkF.bin" "$TMP/want_chunkF.bin"; then
+    ok "deflate bytes match"
   else
-    no "filtered refused"
+    no "deflate bytes match"
+  fi
+  "$BIN/read_dataset" "$TMP/chunkSH.h5" /cdata > "$TMP/got_chunkSH.bin" || {
+    no "shuffle read runs"
+  }
+  python3 -c "import h5py,numpy as np,sys; f=h5py.File('$TMP/chunkSH.h5','r'); sys.stdout.buffer.write(f['cdata'][...].tobytes())" > "$TMP/want_chunkSH.bin"
+  if cmp -s "$TMP/got_chunkSH.bin" "$TMP/want_chunkSH.bin"; then
+    ok "shuffle bytes match"
+  else
+    no "shuffle bytes match"
+  fi
+  "$BIN/read_dataset" "$TMP/chunkSG.h5" /cdata > "$TMP/got_chunkSG.bin" || {
+    no "shuffle+deflate read runs"
+  }
+  python3 -c "import h5py,numpy as np,sys; f=h5py.File('$TMP/chunkSG.h5','r'); sys.stdout.buffer.write(f['cdata'][...].tobytes())" > "$TMP/want_chunkSG.bin"
+  if cmp -s "$TMP/got_chunkSG.bin" "$TMP/want_chunkSG.bin"; then
+    ok "shuffle+deflate bytes match"
+  else
+    no "shuffle+deflate bytes match"
+  fi
+  if "$BIN/read_dataset" "$TMP/chunkU.h5" /cdata 2>&1 | grep -q UNSUPPORTED; then
+    ok "unknown filter refused"
+  else
+    no "unknown filter refused"
   fi
 else
   echo "skip: python3 absent, chunked oracle skipped"

@@ -23,4 +23,8 @@ project Tests is
       for Default_Switches ("Ada") use ("-s");
    end Builder;
 
+   package Linker is
+      for Default_Switches ("Ada") use ("-lz");
+   end Linker;
+
 end Tests;

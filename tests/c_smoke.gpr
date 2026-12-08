@@ -24,4 +24,8 @@ project C_Smoke is
       for Default_Switches ("Ada") use ("-Es");
    end Binder;
 
+   package Linker is
+      for Default_Switches ("C") use ("-lz");
+   end Linker;
+
 end C_Smoke;

@@ -95,7 +95,7 @@ pref:M_V061 a pref:Milestone ;
 
 pref:M_V062 a pref:Milestone ;
     rdfs:label "v0.6.2 chunk filters (shuffle, deflate)" ;
-    pref:status "not-started" .
+    pref:status "complete" .
 
 pref:M_V070 a pref:Milestone ;
     rdfs:label "v0.7.0 multi-dataset and nested-group writes" ;

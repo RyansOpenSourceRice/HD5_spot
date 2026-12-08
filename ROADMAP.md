@@ -4,7 +4,7 @@ Silver is the starting point, not the end state. Tests ship from day one.
 Each entry below moves the contract in `SPECIFICATION.md` and records the
 delta in `CHANGELOG.md` in the same change.
 
-## Works today (v0.6.1)
+## Works today (v0.6.2)
 
 - Superblock parse: versions 0/2/3, sizes of offsets/lengths 2/4/8.
   Superblock v2 write with Jenkins checksum.
@@ -12,8 +12,10 @@ delta in `CHANGELOG.md` in the same change.
   continuation following (bounded, normalized image).
 - Dataspace rank 1..8 (length-sized dims), LE integer/float datatype,
   contiguous layout (v3/v4) and unfiltered chunked v3 (single leaf
-  B-tree, exact division, at most 64 chunks), dataset locate with
-  a validated chunk map.
+  B-tree, exact division, at most 64 chunks), shuffle/deflate
+  chunk filters via the C `zlib` shim (single leaf, mask zero,
+  1 MiB logical-chunk cap), dataset locate with a validated chunk
+  map plus stored sizes.
 - Old-style group traversal: symbol-table message, B-tree v1, SNOD,
   local heap, path resolution, bounded listing.
 - Attribute reads: message 0x000C v1/v2/v3, scalar LE integer/float
@@ -27,10 +29,12 @@ delta in `CHANGELOG.md` in the same change.
   `hd5_last_error`, `hd5_list_names`, `hd5_list_attrs`,
   `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`
   (+ `include/hd5_spot.h`).
-- AUnit suites (44 routines) via `alr test`; E2E oracle
+- AUnit suites (49 routines) via `alr test`; E2E oracle
   (`tests/e2e_oracle.sh`) green against `h5import` + `h5py` fixtures
   plus our own written files, h5import chunked fixtures, and h5py
-  single/multi rank-1/rank-2 chunked fixtures.
+  single/multi rank-1/rank-2 chunked fixtures plus shuffle,
+  deflate, and shuffle+deflate fixtures with a fletcher32
+  refusal.
 - `gnatprove --mode=silver --level=2 --checks-as-errors=on` clean.
 
 ## Does NOT work yet (explicit non-goals for v0.1.0)

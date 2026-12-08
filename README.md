@@ -13,9 +13,10 @@ is SPARK Silver plus tests — not the end state.
 > It reads a subset (superblock versions 0/2/3, contiguous little-endian
 > integer/float datasets, scalar little-endian integer/float attributes,
 > old-style groups) through a streaming API, writes single
-> contiguous little-endian integer/float datasets, and reads unfiltered
-> chunked datasets (single leaf B-tree, exact division, 64-chunk cap).
-> Filtered, compressed,
+> contiguous little-endian integer/float datasets, and reads
+> chunked datasets (single leaf B-tree, exact division, 64-chunk cap)
+> with shuffle/deflate filters via the C zlib shim (1 MiB chunk cap).
+> Other filters, compressed,
 > compact, filtered, array/string attributes, dense attribute storage,
 > and multi-dataset files are reported as `Unsupported`, never misread.
 > See `ROADMAP.md` for what works, what does not, and what is planned.
@@ -40,7 +41,7 @@ is SPARK Silver plus tests — not the end state.
 ## Layout
 
 ```text
-src/        library (Hd5_Spot + Superblock/Dataset/Symbol/Attributes/Groups/Stream_File/Writer/C_API)
+src/        library (Hd5_Spot + Superblock/Dataset/Symbol/Attributes/Groups/Stream_File/Writer/C_API/Filters + c_shim)
 include/    public C header (hd5_spot.h)
 tests/      AUnit suites (Superblock, Streaming, Symbol, Attributes, Writer) + runner (tests.gpr),
             E2E oracle (e2e_oracle.sh, make_attr_fixtures.py) + C smoke/write (c_smoke.gpr)

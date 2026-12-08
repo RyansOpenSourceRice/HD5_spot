@@ -57,7 +57,7 @@ package Hd5_Spot is
    Layout_Contiguous : constant Unsigned_8 := 1;
    Layout_Chunked    : constant Unsigned_8 := 2;
 
-   --  Filter pipeline message (chunked filtered datasets refuse).
+   --  Filter pipeline message (only shuffle/deflate supported).
    Msg_Filter_Pipeline : constant Unsigned_16 := 16#000B#;
 
    --  Attribute message type (names + scalar values, v0.4.0).
