@@ -1,4 +1,4 @@
-# DESIGN — hd5_spot v0.1.0
+# DESIGN — hd5_spot v0.4.0
 
 Audience: the next maintainer re-deriving the architecture. `SPECIFICATION.md`
 is the contract; this file is the reasoning. `ROADMAP.md` is the direction.
@@ -15,9 +15,9 @@ offset arithmetic guarded against 64-bit wrap in the SPARK contracts.
 
 ## Why the SPARK boundary sits where it does
 
-- `Hd5_Spot`, `Superblock`, `Dataset`, `Symbol`, `Writer`:
-  `SPARK_Mode => On`. Pure buffer math, provable at Silver today,
-  higher levels later.
+- `Hd5_Spot`, `Superblock`, `Dataset`, `Symbol`, `Attributes`,
+  `Writer`: `SPARK_Mode => On`. Pure buffer math, provable at Silver
+  today, higher levels later.
 - `Stream_File`: `SPARK_Mode => Off`. It wraps `Ada.Streams.Stream_IO`,
   which is outside the SPARK subset. It does no parsing — it moves bytes
   into caller buffers and converts OS failures to `Error_Kind`.
@@ -76,7 +76,7 @@ documented reason.
 - `reliability` (Plumbline): skipped — no LLM or agent code in this repo.
 - Scorecard workflow: runs (pinning and permissions hygiene).
 
-## Why headers are read prefix-first
+## Why headers are normalized before parsing
 
 `Read_At` is exact: short reads are corruption, not partial results.
 Object headers near end-of-file are shorter than any fixed window, so
@@ -84,6 +84,17 @@ every header read is two-step — 16-byte prefix for the message-area
 size, then exactly that block (capped at 4 KiB, else Unsupported).
 The walkers additionally tolerate short chunks with `Truncated`, so a
 prefix-sized slice never misparses.
+
+Modern writers spill messages into continuation blocks (h5py puts
+even small attribute sets and the symbol-table message there), so
+the Groups reader follows message 0x0010 (bounded: 4 blocks, image
+capped at 4 KiB) and assembles one normalized image — synthesized v1
+prefix, 8-byte aligned messages — before any walk runs. Every parser
+(`Symbol`, `Dataset`, `Attributes`) therefore sees a single uniform
+shape and stays continuation-oblivious; the one choke point carries
+the bound and the cycle cut. Continuation pointers decode with the
+superblock's offset/length sizes, and malformed pointers are
+`Bad_Offset`, never followed blindly.
 
 ## Format lessons (against real files, not memory)
 
@@ -100,6 +111,35 @@ fixture or an AUnit case, not by recollection:
   size` — no dimensionality byte (that belongs to versions 1/2).
 - Version-1 dataspace dimensions are length-sized, all current sizes
   first, then all maxima; permutation indices are rejected.
+- Attribute messages live twice: inline and in continuation blocks.
+  The first h5py fixtures proved the reader had to follow message
+  0x0010 before any attribute work — the symbol-table message rides
+  in the continuation too, so group traversal needed it as well.
+- Version-3 attribute messages add a charset byte after the size
+  fields (12-byte fixed header, not 8); versions 1 and 2 differ only
+  in field padding.
+
+## Why AUnit cases live at package-body level
+
+`AUnit.Test_Suites.Add_Test` keeps `T.all'Unchecked_Access` to the
+case object. Function-local cases dangle after `Suite` returns; the
+resulting stack reuse crashed the runner with zero output (the text
+reporter only prints at the end, which hid the location for a full
+bisect). Every suite therefore declares its cases at package-body
+level, where they live for the program. Heap allocation would also
+work but diverges from the surrounding suites for no gain.
+
+## Why attribute fixtures come from h5py
+
+`h5import` cannot write attributes at all, so the v0.4.0 oracle
+generates them with h5py pinned to `libver='earliest'` (superblock v0,
+version-1 object headers and attribute messages — the supported
+subset, verified byte-by-byte before any assertion runs). The version
+pin is load-bearing: newer encodings write object-header v2, which is
+honestly Unsupported, and an unpinned generator would silently move
+the fixtures out from under the suite. The `h5py` dependency touches
+only `tests/` (never `src/`), installed via pip in CI and skipped
+gracefully when absent locally.
 
 ## Rejected alternatives
 

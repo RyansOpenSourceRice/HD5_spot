@@ -1,4 +1,4 @@
-# SPECIFICATION — hd5_spot v0.3.0
+# SPECIFICATION — hd5_spot v0.4.0
 
 Authoritative behavioral contract. `DESIGN.md` explains why; this file says what.
 `ROADMAP.md` records what is planned. Change the behavior → update this file
@@ -6,12 +6,15 @@ and `CHANGELOG.md` in the same change.
 
 ## 1. Scope
 
-Group-traversal subset, read-only. Root package `Hd5_Spot`, crate/GPR `hd5_spot`.
+Attribute-read subset, read-only. Root package `Hd5_Spot`, crate/GPR `hd5_spot`.
 
 - Superblock versions 0 (root via the symbol-table entry's header
   address), 2, 3 (root via the object-header address).
 - Version-1 object headers: 16-byte prefix, messages 8-byte aligned,
-  stored sizes include padding.
+  stored sizes include padding. Continuation blocks are followed
+  (bounded: 4 blocks, assembled image at most 4 KiB) and normalized
+  into one image before any walk, so modern writers that spill
+  messages into continuations read the same as compact headers.
 - Dataspace: rank 1..8, length-sized dimensions (all current sizes,
   then all maxima); permutation indices are Unsupported.
 - Datatype: fixed-point/integer and floating-point, little-endian,
@@ -20,19 +23,32 @@ Group-traversal subset, read-only. Root package `Hd5_Spot`, crate/GPR `hd5_spot`
   (version, class, address, size); other classes are Unsupported.
 - Old-style groups: symbol-table message (0x0011), version-1 group
   B-trees, SNOD nodes, local heaps, link-name extraction.
+- Attributes: message 0x000C versions 1 (padded), 2, 3 (unpadded,
+  v3 adds a charset byte), scalar little-endian integer/float values.
+  String, enum, compound, and variable-length datatypes, array
+  dataspaces, and big-endian data are Unsupported; shared
+  datatype/dataspace references are not resolved (listing skips such
+  messages, reads report Not_Found). Attribute data lives inline in
+  the message and is copied out, never addressed.
 - Path resolution (`/a/b`, `a/b`; `""` and `"/"` mean root) with
-  Not_Found for missing components.
-- Streaming element reads and single-group listing through
+  Not_Found for missing components, for any object (groups,
+  datasets) that carries attributes.
+- Streaming element reads, single-group listing, attribute listing,
+  attribute size query, and exact-size attribute value reads through
   caller-owned chunks.
 - C API: `hd5_open`, `hd5_close`, `hd5_read_at`, `hd5_superblock`,
-  `hd5_last_error`, `hd5_list_names`.
-- Out of scope in v0.3.0: chunked/compact/filtered datasets, attributes,
-  object header v2, big-endian data, variable length/compound/enum
-  datatypes, symbolic links (whole-group Unsupported on encounter),
-  B-tree descent beyond Max_Tree_Depth levels or Max_Tree_Nodes nodes,
-  groups above Max_Links entries, names above Max_Name_Len bytes,
-  messages above 120 bytes, headers above 4 KiB (all Unsupported,
-  never a misread). Writing is not implemented yet.
+  `hd5_last_error`, `hd5_list_names`, `hd5_list_attrs`,
+  `hd5_attr_size`, `hd5_read_attr` (no new error codes; see rule 15).
+- Out of scope in v0.4.0: chunked/compact/filtered datasets,
+  non-scalar attributes (arrays), string/enum/compound/variable-length
+  attribute data, dense/fractal-heap attribute storage, object header
+  v2, big-endian data, symbolic links (whole-group Unsupported on
+  encounter), B-tree descent beyond Max_Tree_Depth levels or
+  Max_Tree_Nodes nodes, groups above Max_Links entries, objects above
+  Max_Attrs attributes, names above Max_Name_Len/Max_Attr_Name bytes,
+  attribute messages above 1024 bytes, dataset messages above 120
+  bytes, headers above 4 KiB (all Unsupported, never a misread).
+  Writing is not implemented yet.
 
 ## 2. Types
 
@@ -49,7 +65,10 @@ Group-traversal subset, read-only. Root package `Hd5_Spot`, crate/GPR `hd5_spot`
 - Caps: `Max_Links` = 256 (entries per group listing, per B-tree node,
   per SNOD), `Max_Name_Len` = 256, `Max_Tree_Nodes` = 64,
   `Max_Tree_Depth` = 8, `Header_Chunk` = 4096, `Max_Components` = 8
-  path components of `Max_Comp_Len` = 255 bytes.
+  path components of `Max_Comp_Len` = 255 bytes, `Max_Attrs` = 64
+  attributes per object, `Max_Attr_Name` = 256, `Max_Attr_Data` = 64
+  value bytes, `Max_Attr_Msg` = 1024 message bytes,
+  `Max_Chain_Blocks` = 4 continuation blocks per header.
 
 ## 3. Rules
 
@@ -64,8 +83,15 @@ Group-traversal subset, read-only. Root package `Hd5_Spot`, crate/GPR `hd5_spot`
 5. Version-1 object headers have a 16-byte prefix; messages are 8-byte
    aligned and the stored size includes padding. `Dataset.Locate` and
    `Symbol.Parse_Header` take the sizes of offsets and lengths and a
-   chunk spanning the header block; continuation data and version-2
-   headers are `Unsupported`.
+   chunk spanning the assembled header image; version-2 headers are
+   `Unsupported`.
+6. Continuation blocks (message 0x0010) are followed and normalized
+   into a single 8-byte aligned image before any walk: at most
+   `Max_Chain_Blocks` blocks, image at most `Header_Chunk` bytes,
+   deeper chains and over-cap images are `Unsupported`, short blocks
+   are `Io_Error`, and a version-2 header prefix is `Bad_Version`.
+   The image carries a synthesized v1 prefix (message count, area
+   size) so every walker sees one uniform shape.
 6. Only rank 1..8 dataspaces are accepted, with length-sized dimensions
    (all current sizes, then all maxima when the flag is set).
    Permutation indices are `Unsupported`. Messages above 120 bytes are
@@ -94,29 +120,44 @@ Group-traversal subset, read-only. Root package `Hd5_Spot`, crate/GPR `hd5_spot`
     whole call `Unsupported`; over-cap groups, names, or depths are
     `Unsupported`, never truncated silently. Missing path components are
     `Not_Found`.
-13. The writer (`Hd5_Spot.Writer`) returns `Unsupported` for every call.
+13. Attribute listing walks the assembled header image and collects
+    the names of structurally valid 0x000C messages (versions 1..3);
+    messages that fail structural parse are skipped. Attribute reads
+    match by exact name bytes and then validate fully: only scalar
+    (rank-0) little-endian integer/float data of 1/2/4/8 bytes is
+    returned; anything else present-but-unreadable is `Unsupported`,
+    absent names are `Not_Found`. Values above `Max_Attr_Data` bytes
+    and messages above `Max_Attr_Msg` bytes are `Unsupported`.
+14. The C attribute calls reuse the existing codes, no new ones:
+    `hd5_attr_size` reports the exact value size, `hd5_read_attr`
+    requires `Len` to equal that size exactly (anything else is
+    `HD5_NO_SPACE`), and short listing buffers report `HD5_NO_SPACE`
+    with the total still in `*count`.
+15. The writer (`Hd5_Spot.Writer`) returns `Unsupported` for every call.
     The procedure shapes are published so the C ABI stays stable when
     writing lands.
-14. The C boundary never propagates an Ada exception. Every wrapper
+16. The C boundary never propagates an Ada exception. Every wrapper
     catches all exceptions and returns a code; `hd5_last_error` text is
     valid until the next call on the calling thread's sequence. C
     programs that statically link the library must call `adainit` before
     the first `hd5_*` call and `adafinal` after the last (standard GNAT
     practice; see `tests/e2e_c_smoke.c`).
-15. All `src/` parsing units are `SPARK_Mode => On`. `Stream_File`,
+17. All `src/` parsing units are `SPARK_Mode => On`. `Stream_File`,
     `Groups`, and `C_API` are `SPARK_Mode => Off` (C pointers, OS I/O,
     traversal orchestration); the boundary and its audit rule are
     documented in `DESIGN.md`.
-16. Silver (absence of run-time errors) is the starting point, proven
+18. Silver (absence of run-time errors) is the starting point, proven
     with `gnatprove --mode=silver --level=2 --checks-as-errors=on`.
     Higher assurance levels are future milestones, not present claims.
 
 ## 4. Verification
 
 `alr build`, AUnit suites via `alr test` (Superblock + Streaming +
-Symbol: 23 routines on synthetic structures), `gnatprove
---mode=silver --level=2` with zero unproved checks, and the E2E oracle
-(`tests/e2e_oracle.sh`): fixtures generated with `h5import`, group
-listings and dataset bytes diffed against `h5ls`/`h5dump`, negatives
-(big-endian, chunked) refused, plus a C smoke test built with
-`gprbuild` (binder elaboration) against the public header.
+Symbol + Attributes: 29 routines on synthetic structures),
+`gnatprove --mode=silver --level=2` with zero unproved checks, and the
+E2E oracle (`tests/e2e_oracle.sh`): dataset fixtures generated with
+`h5import`, attribute fixtures with `h5py` (`libver='earliest'`,
+v1 headers), group listings, dataset bytes, and attribute values
+diffed against `h5ls`/`h5dump`, negatives (big-endian, chunked,
+string/array attributes, missing names) refused, plus a C smoke test
+built with `gprbuild` (binder elaboration) against the public header.

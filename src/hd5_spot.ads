@@ -54,6 +54,9 @@ package Hd5_Spot is
    Layout_Contiguous : constant Unsigned_8 := 1;
    Layout_Chunked    : constant Unsigned_8 := 2;
 
+   --  Attribute message type (names + scalar values, v0.4.0).
+   Msg_Attribute : constant Unsigned_16 := 16#000C#;
+
    --  Streaming chunk cap for dataset element reads.
    Max_Read_Chunk : constant Natural := 16#100000#;
 

@@ -10,6 +10,7 @@
 
 pragma SPARK_Mode (Off);
 
+with Hd5_Spot.Attributes;
 with Hd5_Spot.Stream_File;
 with Hd5_Spot.Symbol; use Hd5_Spot.Symbol;
 
@@ -26,6 +27,24 @@ package Hd5_Spot.Groups is
 
    type Link_Array is
      array (Positive range 1 .. Max_Links) of Link_Info;
+
+   Max_Chain_Blocks : constant Positive := 4;
+   --  Continuation blocks followed per header read.
+
+   --  Read one version-1 object header plus any continuation blocks
+   --  into a single normalized image: a v1 prefix (version 1,
+   --  message count, message-area size) then 8-byte aligned
+   --  messages, continuation messages consumed. Buf should hold
+   --  Symbol.Header_Chunk bytes; over-cap images, deeper chains,
+   --  and version-2 headers are Unsupported, short reads Io_Error.
+   procedure Read_Header
+     (H           : Stream_File.Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      Buf         : out Byte_Buffer;
+      Last        : out Natural;
+      Error       : out Error_Kind);
 
    --  List one group whose object header sits at Header_Addr.
    --  At most Max_Links entries; larger groups are Unsupported.
@@ -49,6 +68,43 @@ package Hd5_Spot.Groups is
       S_Len       : Natural;
       Path        : String;
       Header_Addr : out File_Offset;
+      Error       : out Error_Kind);
+
+   --  List the attribute names of one object whose header sits at
+   --  Header_Addr. At most Max_Attrs entries; attribute messages
+   --  that fail structural parse are skipped, larger groups and
+   --  version-2 headers are Unsupported.
+   procedure List_Attributes
+     (H           : Stream_File.Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      Attrs       : out Attributes.Attr_Name_Array;
+      Count       : out Natural;
+      Error       : out Error_Kind);
+
+   --  Size in bytes of one attribute value (scalar, so this is the
+   --  element size). Present-but-unreadable data is Unsupported,
+   --  absent names are Not_Found.
+   procedure Attribute_Size
+     (H           : Stream_File.Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      Name        : String;
+      Size        : out Unsigned_64;
+      Error       : out Error_Kind);
+
+   --  Copy one attribute value into Value (1 .. Len on success).
+   --  Value must hold the whole value; short buffers are No_Space.
+   procedure Read_Attribute
+     (H           : Stream_File.Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      Name        : String;
+      Value       : out Byte_Buffer;
+      Len         : out Natural;
       Error       : out Error_Kind);
 
 end Hd5_Spot.Groups;

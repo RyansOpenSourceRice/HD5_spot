@@ -76,4 +76,34 @@ package Hd5_Spot.C_API is
       Count : access int) return int;
    pragma Export (C, Hd5_List_Names, "hd5_list_names");
 
+   --  List an object's attribute names: NUL-separated names in Buf,
+   --  *Count names. Obj_Path like "/a/b" ("" and "/" mean the root);
+   --  missing objects are HD5_NOT_FOUND. Same NO_SPACE rule as above.
+   function Hd5_List_Attrs
+     (H        : int;
+      Obj_Path : Interfaces.C.Strings.chars_ptr;
+      Buf      : System.Address;
+      Cap      : size_t;
+      Count    : access int) return int;
+   pragma Export (C, Hd5_List_Attrs, "hd5_list_attrs");
+
+   --  Size in bytes of one attribute value (*Size). Scalar values
+   --  only; present-but-unreadable data is HD5_UNSUPPORTED.
+   function Hd5_Attr_Size
+     (H        : int;
+      Obj_Path : Interfaces.C.Strings.chars_ptr;
+      Name     : Interfaces.C.Strings.chars_ptr;
+      Size     : access unsigned_long_long) return int;
+   pragma Export (C, Hd5_Attr_Size, "hd5_attr_size");
+
+   --  Copy one attribute value into Buf. Len must equal the size
+   --  from hd5_attr_size exactly; anything else is HD5_NO_SPACE.
+   function Hd5_Read_Attr
+     (H        : int;
+      Obj_Path : Interfaces.C.Strings.chars_ptr;
+      Name     : Interfaces.C.Strings.chars_ptr;
+      Buf      : System.Address;
+      Len      : size_t) return int;
+   pragma Export (C, Hd5_Read_Attr, "hd5_read_attr");
+
 end Hd5_Spot.C_API;

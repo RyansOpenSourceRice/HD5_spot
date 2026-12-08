@@ -5,6 +5,32 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+
+### Added
+
+- Scalar attribute reads: `Hd5_Spot.Attributes` (SPARK, message
+  0x000C versions 1/2/3, LE integer/float, rank-0 dataspaces) plus
+  `Groups` orchestration (bounded listing, exact-size value reads,
+  Not_Found for missing names, Unsupported for unreadable data).
+- C API: `hd5_list_attrs`, `hd5_attr_size`, `hd5_read_attr`
+  (existing codes reused, no new ones) and header declarations.
+- Object-header continuation following in `Groups.Read_Header`
+  (bounded: 4 blocks, 4 KiB image), normalizing modern files for
+  every walker; `read_dataset` now reads through it too.
+- Examples `list_attrs`, `read_attr`.
+- E2E attribute fixtures (`tests/make_attr_fixtures.py`, h5py
+  `libver='earliest'`): listings and values diffed against
+  `h5ls`/`h5dump`, string/array refusals, C smoke attr checks.
+- AUnit `Attribute` suite (12 routines, 29 total).
+
+### Fixed
+
+- AUnit suites declare test cases at package-body level:
+  `Add_Test` keeps an `Unchecked_Access`, so function-local cases
+  dangled and crashed the runner with zero output. All four suites
+  use body-level cases now.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added
