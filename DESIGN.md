@@ -1,4 +1,4 @@
-# DESIGN — hd5_spot v0.6.0
+# DESIGN — hd5_spot v0.6.1
 
 Audience: the next maintainer re-deriving the architecture. `SPECIFICATION.md`
 is the contract; this file is the reasoning. `ROADMAP.md` is the direction.
@@ -178,6 +178,34 @@ oracle facts made this possible: h5py pads modern headers with a 128-byte
 NIL message (dropped in `Read_Header` normalization so the 120-byte
 parser limit stands), and chunked B-tree keys are always
 size(4)+mask(4)+offsets((D+1)*8) with a zero-sized terminator key.
+
+## Why multi-chunk needs exact division and a chunk map
+
+v0.6.1 lifts the v0.6.0 equality rule (chunk dims equal dataset
+dims) to divisibility: every chunk dim divides its dataset dim, so
+all chunks share one byte size and the grid is complete (no partial
+edges). The B-tree must be a single leaf (level 0, type 1) with 1 ..
+64 entries whose count equals the grid volume; each key carries
+size, zero mask, Rank+1 offsets (last always zero), and a defined
+child, followed by a zero-sized terminator. The parser checks
+alignment (`origin mod chunk = 0`), bounds, equal sizes, sorted
+order (B-tree order is row-major, so sorted implies no duplicates),
+and pairwise non-overlap — a corrupt map refuses instead of
+misreading. The 64-chunk cap keeps the node in one 8 KiB prefix
+(worst case 5660 bytes for rank 8) and the O(N-squared) overlap
+check trivial; larger trees stay Unsupported for a later milestone
+with real B-tree descent. Filters still force Unsupported at locate
+time, before any map work.
+
+Reassembly is row-wise in the caller (`read_dataset`, outside
+SPARK): for each outer position it gathers the G_Last last-dim
+segments from the grid, verifying each entry's origin against the
+computed grid before reading. Rank 1 degenerates to concatenation;
+single-chunk keeps its contiguous fast path (one address, no
+scatter). Two oracle facts carried over: h5import 4x6/2x2 and h5py
+8x8/4x4 both present single-leaf maps with sorted origins, and
+filtered h5py files (gzip) are refused by the pipeline message
+before the map runs.
 
 ## Why attribute fixtures come from h5py
 

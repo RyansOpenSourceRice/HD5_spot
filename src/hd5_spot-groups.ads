@@ -120,6 +120,19 @@ package Hd5_Spot.Groups is
       Data_Addr : out File_Offset;
       Error     : out Error_Kind);
 
+   --  Resolve a chunked dataset (one leaf B-tree node) into a
+   --  validated chunk map. Accepts 1 .. Dataset.Max_Chunks unfiltered
+   --  chunks with exact division; deeper trees, partial edges,
+   --  filtered, sparse or overlapping maps are
+   --  Unsupported/Truncated/Io_Error (never a misread). View must
+   --  have Is_Chunked set by Dataset.Locate.
+   procedure Resolve_Chunk_List
+     (H     : Stream_File.Handle;
+      View  : Dataset.Dataset_View;
+      S_Off : Natural;
+      Plan  : out Dataset.Chunk_Plan;
+      Error : out Error_Kind);
+
    --  Create a new single-dataset file: v2 superblock, root group
    --  with one link (Name, no slashes), contiguous dataset, then
    --  the value bytes streamed from Data. Rank is 1 .. 8, Dims holds

@@ -701,6 +701,83 @@ package body Hd5_Spot.Groups is
       Error := E;
    end Resolve_Single_Chunk;
 
+   procedure Resolve_Chunk_List
+     (H     : Stream_File.Handle;
+      View  : Dataset.Dataset_View;
+      S_Off : Natural;
+      Plan  : out Dataset.Chunk_Plan;
+      Error : out Error_Kind)
+   is
+      Node : Byte_Buffer (1 .. 8_192) := [others => 0];
+      E    : Error_Kind;
+      Used : Natural;
+      Key_Size : Natural;
+      Need     : Natural;
+   begin
+      for I in Plan.Entries'Range loop
+         Plan.Entries (I) :=
+           (Origin => [others => 0], Addr => 0);
+      end loop;
+      Plan.Count := 0;
+      Plan.Chunk_Bytes := 0;
+      Error := Bad_Layout;
+      if not View.Is_Chunked then
+         return;
+      end if;
+      if not Valid_Sizes (S_Off, 8) then
+         Error := Bad_Version;
+         return;
+      end if;
+      if View.Rank not in 1 .. Dataset.Max_Dims
+        or else View.Data_Size = 0
+      then
+         Error := Unsupported;
+         return;
+      end if;
+      --  Two-step node read: 64-byte probe for the entry count,
+      --  then the exact node (8 KiB prefix would run past EOF on
+      --  small files since Read_At is exact).
+      Stream_File.Read_At (H, View.Chunk_Btree, Node (1 .. 64), E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if Node (1) /= Character'Pos ('T')
+        or else Node (2) /= Character'Pos ('R')
+        or else Node (3) /= Character'Pos ('E')
+        or else Node (4) /= Character'Pos ('E')
+      then
+         Error := Unsupported;
+         return;
+      end if;
+      if Node (5) /= 1 or else Node (6) /= 0 then
+         Error := Unsupported;
+         return;
+      end if;
+      Used := Natural (Hd5_Spot.Get_U16_LE (Node, Node'First + 6));
+      if Used not in 1 .. Dataset.Max_Chunks then
+         Error := Unsupported;
+         return;
+      end if;
+      Key_Size := 8 + (View.Rank + 1) * 8;
+      Need := 24 + Used * (Key_Size + S_Off) + 4;
+      if Need > Node'Length or else Need < 64 then
+         Error := Unsupported;
+         return;
+      end if;
+      if Need > 64 then
+         Stream_File.Read_At
+           (H, View.Chunk_Btree, Node (1 .. Buffer_Index (Need)), E);
+         if E /= None then
+            Error := E;
+            return;
+         end if;
+      end if;
+      Dataset.Parse_Chunk_Node
+        (Node, Node'First, S_Off, View, Plan, E);
+      Error := E;
+   end Resolve_Chunk_List;
+
    procedure Create_Dataset_File
      (Path    : String;
       Name    : String;

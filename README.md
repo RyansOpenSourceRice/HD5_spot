@@ -13,8 +13,9 @@ is SPARK Silver plus tests — not the end state.
 > It reads a subset (superblock versions 0/2/3, contiguous little-endian
 > integer/float datasets, scalar little-endian integer/float attributes,
 > old-style groups) through a streaming API, writes single
-> contiguous little-endian integer/float datasets, and reads single-chunk
-> unfiltered chunked datasets. Multi-chunk, filtered, compressed,
+> contiguous little-endian integer/float datasets, and reads unfiltered
+> chunked datasets (single leaf B-tree, exact division, 64-chunk cap).
+> Filtered, compressed,
 > compact, filtered, array/string attributes, dense attribute storage,
 > and multi-dataset files are reported as `Unsupported`, never misread.
 > See `ROADMAP.md` for what works, what does not, and what is planned.

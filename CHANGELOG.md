@@ -5,6 +5,24 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-08
+
+### Added
+
+- Multi-chunk unfiltered reads: chunked v3 layouts with chunk dims
+  dividing the dataset dims exactly (at most 64 chunks, single leaf
+  B-tree) resolve via `Dataset.Parse_Chunk_Node` and
+  `Groups.Resolve_Chunk_List` (mask zero, aligned origins, equal
+  sizes, sorted non-overlapping children, zero terminator).
+  `read_dataset` scatters any rank generically row-wise with order
+  defense; single-chunk keeps its contiguous fast path.
+  `Groups.Resolve_Chunk_List` probes the node in two steps so small
+  files never trip exact reads past EOF. Partial-edge, over-cap,
+  filtered, and sparse maps report `Unsupported`.
+- AUnit `Chunked` suite (6 routines, 44 total); E2E h5import chunked
+  match plus h5py single/multi rank-1/rank-2 matches and filtered
+  refusal (26/26).
+
 ## [0.6.0] - 2026-12-08
 
 ### Added

@@ -2,7 +2,7 @@
 # Copyright 2026 Ryan
 # SPDX-License-Identifier: Apache-2.0
 #
-# End-to-end oracle for hd5_spot v0.6.0: build fixtures with h5import
+# End-to-end oracle for hd5_spot v0.6.1: build fixtures with h5import
 # and h5py, then check list_group / read_dataset / list_attrs /
 # read_attr against h5ls / h5dump.
 # Needs: h5import h5dump h5ls alr gprbuild gcc-able toolchain,
@@ -119,10 +119,15 @@ if "$BIN/read_dataset" "$TMP/fix.h5" /dset_be 2>&1 | grep -q UNSUPPORTED; then
 else
   no "big-endian refused"
 fi
-if "$BIN/read_dataset" "$TMP/fix.h5" /dset_chunk 2>&1 | grep -q UNSUPPORTED; then
-  ok "chunked refused"
+# h5import chunked (4x6 with 2x2 chunks) now reads via the chunk map.
+"$BIN/read_dataset" "$TMP/fix.h5" /dset_chunk > "$TMP/got_chunk.bin" || {
+  no "read chunked runs"
+}
+h5dump -d /dset_chunk -o "$TMP/exp_chunk.bin" -b "$TMP/fix.h5" >/dev/null
+if cmp -s "$TMP/got_chunk.bin" "$TMP/exp_chunk.bin"; then
+  ok "chunked bytes match h5dump"
 else
-  no "chunked refused"
+  no "chunked bytes match h5dump"
 fi
 
 # 5. C smoke test through the public ABI (needs binder elaboration,
@@ -247,18 +252,29 @@ else
   echo "skip: python3 absent, write oracle skipped"
 fi
 
-# 8. chunked reads: single-chunk resolves, multi-chunk refuses.
+# 8. chunked reads: single plus multi (rank 1 and 2) match,
+#    filtered refuses.
 if command -v python3 >/dev/null 2>&1; then
-  python3 - <<PY >/dev/null
+  cat > "$TMP/mkchunk.py" <<PY
 import h5py
 import numpy as np
-with h5py.File("$TMP/chunk1.h5", 'w', libver='earliest') as f:
+import os
+tmp = os.environ.get("E2E_TMP", ".")
+with h5py.File(os.path.join(tmp, "chunk1.h5"), 'w', libver='earliest') as f:
     d = f.create_dataset('cdata', (4,6), dtype='<i4', chunks=(4,6))
     d[...] = np.arange(1,25, dtype='<i4').reshape(4,6)
-with h5py.File("$TMP/chunkM.h5", 'w', libver='earliest') as f:
+with h5py.File(os.path.join(tmp, "chunkM.h5"), 'w', libver='earliest') as f:
     d = f.create_dataset('cdata', (8,8), dtype='<i4', chunks=(4,4))
     d[...] = np.arange(64, dtype='<i4').reshape(8,8)
+with h5py.File(os.path.join(tmp, "chunkR1.h5"), 'w', libver='earliest') as f:
+    d = f.create_dataset('cdata', (24,), dtype='<i4', chunks=(6,))
+    d[...] = np.arange(1,25, dtype='<i4')
+with h5py.File(os.path.join(tmp, "chunkF.h5"), 'w', libver='earliest') as f:
+    d = f.create_dataset('cdata', (8,8), dtype='<i4', chunks=(4,4),
+                         compression='gzip')
+    d[...] = np.arange(64, dtype='<i4').reshape(8,8)
 PY
+  E2E_TMP="$TMP" python3 "$TMP/mkchunk.py" >/dev/null
   "$BIN/read_dataset" "$TMP/chunk1.h5" /cdata > "$TMP/got_chunk1.bin" || {
     no "single-chunk read runs"
   }
@@ -268,10 +284,27 @@ PY
   else
     no "single-chunk bytes match"
   fi
-  if "$BIN/read_dataset" "$TMP/chunkM.h5" /cdata 2>&1 | grep -q UNSUPPORTED; then
-    ok "multi-chunk refused"
+  "$BIN/read_dataset" "$TMP/chunkM.h5" /cdata > "$TMP/got_chunkM.bin" || {
+    no "multi-chunk read runs"
+  }
+  python3 -c "import h5py,numpy as np,sys; f=h5py.File('$TMP/chunkM.h5','r'); sys.stdout.buffer.write(f['cdata'][...].tobytes())" > "$TMP/want_chunkM.bin"
+  if cmp -s "$TMP/got_chunkM.bin" "$TMP/want_chunkM.bin"; then
+    ok "multi-chunk bytes match"
   else
-    no "multi-chunk refused"
+    no "multi-chunk bytes match"
+  fi
+  "$BIN/read_dataset" "$TMP/chunkR1.h5" /cdata > "$TMP/got_chunkR1.bin" || {
+    no "rank-1 multi-chunk read runs"
+  }
+  if cmp -s "$TMP/got_chunkR1.bin" "$TMP/want_chunk1.bin"; then
+    ok "rank-1 multi-chunk bytes match"
+  else
+    no "rank-1 multi-chunk bytes match"
+  fi
+  if "$BIN/read_dataset" "$TMP/chunkF.h5" /cdata 2>&1 | grep -q UNSUPPORTED; then
+    ok "filtered refused"
+  else
+    no "filtered refused"
   fi
 else
   echo "skip: python3 absent, chunked oracle skipped"

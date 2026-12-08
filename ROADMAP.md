@@ -4,15 +4,16 @@ Silver is the starting point, not the end state. Tests ship from day one.
 Each entry below moves the contract in `SPECIFICATION.md` and records the
 delta in `CHANGELOG.md` in the same change.
 
-## Works today (v0.6.0)
+## Works today (v0.6.1)
 
 - Superblock parse: versions 0/2/3, sizes of offsets/lengths 2/4/8.
   Superblock v2 write with Jenkins checksum.
 - Object-header v1 walk (16-byte prefix, aligned messages) plus
   continuation following (bounded, normalized image).
 - Dataspace rank 1..8 (length-sized dims), LE integer/float datatype,
-  contiguous layout (v3/v4) and single-chunk chunked v3 (dims equal,
-  unfiltered, one B-tree entry), dataset locate.
+  contiguous layout (v3/v4) and unfiltered chunked v3 (single leaf
+  B-tree, exact division, at most 64 chunks), dataset locate with
+  a validated chunk map.
 - Old-style group traversal: symbol-table message, B-tree v1, SNOD,
   local heap, path resolution, bounded listing.
 - Attribute reads: message 0x000C v1/v2/v3, scalar LE integer/float
@@ -26,9 +27,10 @@ delta in `CHANGELOG.md` in the same change.
   `hd5_last_error`, `hd5_list_names`, `hd5_list_attrs`,
   `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`
   (+ `include/hd5_spot.h`).
-- AUnit suites (42 routines) via `alr test`; E2E oracle
+- AUnit suites (44 routines) via `alr test`; E2E oracle
   (`tests/e2e_oracle.sh`) green against `h5import` + `h5py` fixtures
-  plus our own written files and h5py chunked fixtures.
+  plus our own written files, h5import chunked fixtures, and h5py
+  single/multi rank-1/rank-2 chunked fixtures.
 - `gnatprove --mode=silver --level=2 --checks-as-errors=on` clean.
 
 ## Does NOT work yet (explicit non-goals for v0.1.0)
@@ -45,8 +47,11 @@ datatypes, any writing. These return `Unsupported`, never a misread.
   round-trip E2E, one more C API function (no new error codes).
 - v0.6.0: single-chunk unfiltered reads (chunked v3 layout +
   v1 B-tree fast path, NIL padding dropped in header normalization).
-- v0.6.1: multi-chunk reads, then filters (shuffle, deflate) via a
-  C `zlib` shim outside the SPARK boundary.
+- v0.6.1: multi-chunk unfiltered reads (exact division, single
+  leaf B-tree, 64-chunk cap, generic rank scatter with order and
+  overlap validation).
+- v0.6.2: chunk filters (shuffle, deflate) via a C `zlib` shim
+  outside the SPARK boundary.
 - v0.7.0: multi-dataset and nested-group writes (planner and encoder
   generalization of the v0.5.0 single-dataset path; still contiguous
   little-endian integer/float values only).
