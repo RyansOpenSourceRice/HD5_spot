@@ -59,6 +59,72 @@ package body Hd5_Spot.Stream_File is
       end if;
    end Close;
 
+   procedure Create_Write
+     (Path   : String;
+      H      : out Handle;
+      Error  : out Error_Kind)
+   is
+      Free : Natural := 0;
+   begin
+      H := Handle'First;
+      Error := Too_Many_Open;
+      for I in Handle loop
+         if not Table (I).Open then
+            Free := I;
+            exit;
+         end if;
+      end loop;
+      if Free = 0 then
+         return;
+      end if;
+      H := Free;
+      begin
+         Create (Table (H).File, Out_File, Path);
+         Table (H).Open := Is_Open (Table (H).File);
+         Error := (if Table (H).Open then None else Io_Error);
+      exception
+         when others =>
+            Table (H).Open := False;
+            Error := Io_Error;
+      end;
+   end Create_Write;
+
+   procedure Write_At
+     (H      : Handle;
+      Offset : File_Offset;
+      Buf    : Byte_Buffer;
+      Error  : out Error_Kind)
+   is
+      use Ada.Streams;
+      Item : Stream_Element_Array (1 .. Stream_Element_Offset (Buf'Length));
+   begin
+      Error := Io_Error;
+      if Buf'Length = 0 then
+         Error := Bad_Offset;
+         return;
+      end if;
+      if not Table (H).Open then
+         Error := Not_Open;
+         return;
+      end if;
+      if Offset >= File_Offset (Positive_Count'Last) then
+         Error := Bad_Offset;
+         return;
+      end if;
+      for I in Buf'Range loop
+         Item (Item'First + Stream_Element_Offset (I - Buf'First)) :=
+           Stream_Element (Buf (I));
+      end loop;
+      begin
+         Set_Index (Table (H).File, Positive_Count (Offset + 1));
+         Write (Table (H).File, Item);
+         Error := None;
+      exception
+         when others =>
+            Error := Io_Error;
+      end;
+   end Write_At;
+
    function Is_Open (H : Handle) return Boolean is
      (Table (H).Open);
 

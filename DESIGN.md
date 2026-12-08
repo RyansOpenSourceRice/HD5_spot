@@ -1,4 +1,4 @@
-# DESIGN — hd5_spot v0.4.0
+# DESIGN — hd5_spot v0.5.0
 
 Audience: the next maintainer re-deriving the architecture. `SPECIFICATION.md`
 is the contract; this file is the reasoning. `ROADMAP.md` is the direction.
@@ -45,12 +45,14 @@ Ada target is expected to work. Narrow-count targets would surface as
 `Bad_Offset`, never as silent truncation. No POSIX or Win32 calls exist
 in the tree.
 
-## Why the writer is a stub in v0.1.0
+## Why the writer landed single-shot in v0.5.0
 
-Publishing the `Writer` and C shapes now freezes the ABI that C callers
-program against, while the `Unsupported` returns make the gap explicit
-instead of half-working. Read paths must be oracle-verified before any
-byte the writer emits can be trusted.
+The stub shapes published since v0.1.0 froze the ABI that C callers
+program against; v0.5.0 fills them in for one contiguous dataset per
+file (see "Why the writer is single-shot with a layout plan" below).
+Every emitted byte is oracle-verified — h5dump, h5ls, h5py, and our
+own reader must all agree — before any broader write surface (nested
+groups, chunked data, attributes on write) is attempted.
 
 ## Root-directory budget
 
@@ -128,6 +130,39 @@ reporter only prints at the end, which hid the location for a full
 bisect). Every suite therefore declares its cases at package-body
 level, where they live for the program. Heap allocation would also
 work but diverges from the surrounding suites for no gain.
+
+## Why the writer is single-shot with a layout plan
+
+v0.5.0 writes exactly one contiguous dataset per file in a single
+call: `Groups.Create_Dataset_File` validates everything upfront,
+`Writer.Plan_Dataset_File` assigns every address with wrap checks,
+encoders fill one metadata image (superblock, group header, B-tree,
+SNOD, heap, dataset header), the image goes out in one write, and
+the value streams in `Max_Read_Chunk` pieces. No partial headers are
+ever possible: the drift checks after each encoder (`Last + 1`
+against the plan) turn any size mismatch into an error instead of a
+corrupt file, and the plan itself is byte-asserted in AUnit.
+
+Three format facts only the oracle could have taught:
+
+- B-tree and SNOD nodes have K-fixed sizes, not entry-sized ones.
+  Readers load the K=16 internal B-tree size (544 bytes) and 2K SNOD
+  entries with the K=4 leaf default (328 bytes); smaller nodes read
+  as truncation past end-of-file. The writer emits exactly those
+  sizes with zeros after the one valid entry.
+- A heap with no free space is spec-legal (undefined free-list
+  head) but libhdf5 rejects it in practice ("bad heap free list").
+  The writer always appends one 16-byte free block and points the
+  head at it, mirroring h5py files.
+- Stored message sizes count padding (h5import-style), so the
+  writer emits padded sizes (datatype 16/24, layout 24); every
+  real reader aligns advances and parses both conventions.
+
+The value buffer is caller-owned and capped at 1 MiB in the C call
+(`HD5_NO_SPACE` above it); true streaming writes with no cap are
+future work. Unsigned integers reuse the fixed-point layout with a
+clear order byte — bytes exact, display class signed — rather than
+growing a second encoding path before any reader needs it.
 
 ## Why attribute fixtures come from h5py
 

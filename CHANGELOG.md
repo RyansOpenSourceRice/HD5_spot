@@ -5,6 +5,22 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-08
+
+### Added
+
+- Write path: `Hd5_Spot.Writer` encoders (v2 superblock with Jenkins
+  lookup3 checksum, one-link group header/B-tree/SNOD/heap, v1
+  dataset headers) plus `Groups.Create_Dataset_File` orchestration
+  (layout planning with wrap checks, drift checks, streamed value).
+  C API: `hd5_write_dataset_file` (existing codes reused, none new).
+- Examples `write_dataset` (Ada) and `e2e_c_write` (C); E2E
+  round-trip (write → h5dump/h5ls/h5py verify → byte-identical
+  read-back).
+- AUnit `Writer` suite (10 routines, 38 total): checksum vector,
+  byte-exact encoders parsed back by the reader units, layout plan,
+  refusals, temp-file round trip.
+
 ## [0.4.0] - 2026-12-08
 
 ### Added

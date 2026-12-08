@@ -73,6 +73,18 @@ int hd5_attr_size(int handle, const char *obj_path, const char *name,
 int hd5_read_attr(int handle, const char *obj_path, const char *name,
                   void *buf, size_t len);
 
+/* Create a new file with one contiguous dataset: v2 superblock, root
+ * group with one link (name, no slashes), then len value bytes
+ * streamed from data. dims holds rank current sizes; dtype_class is
+ * 0 (signed int), 1 (float), 2 (unsigned int); dtype_size the element
+ * size (int 1/2/4/8, float 4/8). len must equal the exact product;
+ * values above 1 MiB report HD5_NO_SPACE. Existing files are
+ * truncated; partial files may remain on HD5_IO_ERROR. */
+int hd5_write_dataset_file(const char *path, const char *name,
+                           int rank, const unsigned long long *dims,
+                           int dtype_class, int dtype_size,
+                           const void *data, unsigned long long len);
+
 #ifdef __cplusplus
 }
 #endif

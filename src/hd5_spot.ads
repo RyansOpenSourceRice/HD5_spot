@@ -50,6 +50,9 @@ package Hd5_Spot is
    Class_Fixed_Point : constant Unsigned_8 := 0;
    Class_Floating    : constant Unsigned_8 := 1;
 
+   --  Symbol-table message type (old-style group links).
+   Msg_Symbol_Table : constant Unsigned_16 := 16#0011#;
+
    --  Data layout classes (layout message, version 3/4).
    Layout_Contiguous : constant Unsigned_8 := 1;
    Layout_Chunked    : constant Unsigned_8 := 2;
@@ -129,6 +132,49 @@ package Hd5_Spot is
      Pre => Size in 1 | 2 | 4 | 8
        and then Pos >= Buf'First
        and then Pos + Size <= Buf'Last + 1,
+     Inline;
+
+   --  Little-endian encoders (writer mirror of the decoders above).
+   --  Preconditions are written addition-first, as with the getters.
+   procedure Put_U16_LE
+     (Buf : in out Byte_Buffer; Pos : Buffer_Index; V : Unsigned_16)
+   with
+     Pre => Pos >= Buf'First and then Pos + 1 <= Buf'Last,
+     Inline;
+
+   procedure Put_U32_LE
+     (Buf : in out Byte_Buffer; Pos : Buffer_Index; V : Unsigned_32)
+   with
+     Pre => Pos >= Buf'First and then Pos + 3 <= Buf'Last,
+     Inline;
+
+   procedure Put_U64_LE
+     (Buf : in out Byte_Buffer; Pos : Buffer_Index; V : Unsigned_64)
+   with
+     Pre => Pos >= Buf'First and then Pos + 7 <= Buf'Last,
+     Inline;
+
+   --  Sized-offset encoder: Size_Of_Offsets is 2/4/8 in practice.
+   procedure Put_Offset_LE
+     (Buf  : in out Byte_Buffer;
+      Pos  : Buffer_Index;
+      V    : Unsigned_64;
+      Size : Natural)
+   with
+     Pre => Size in 2 | 4 | 8
+       and then Pos >= Buf'First
+       and then Pos + Size <= Buf'Last + 1,
+     Inline;
+
+   --  Jenkins lookup3 hash (hashlittle, initval 0) over Buf: the
+   --  checksum for version-2 superblocks. Pinned by a third-party
+   --  file vector in the AUnit suite. Buf must hold at least one
+   --  byte (empty hashes are defined but never needed here, and the
+   --  bound keeps every cursor inside Buffer_Index).
+   function Jenkins_Lookup3 (Buf : Byte_Buffer) return Unsigned_32
+   with
+     Pre => Buf'Length >= 1
+       and then Buf'Last <= Buffer_Index'Last - 16_384,
      Inline;
 
 end Hd5_Spot;

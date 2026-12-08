@@ -106,4 +106,23 @@ package Hd5_Spot.C_API is
       Len      : size_t) return int;
    pragma Export (C, Hd5_Read_Attr, "hd5_read_attr");
 
+   --  Create a new file with one contiguous dataset: v2 superblock,
+   --  root group with one link (Name, no slashes), then Len value
+   --  bytes streamed from Data. Dims holds Rank current sizes;
+   --  Dtype_Class is 0 (signed int), 1 (float), 2 (unsigned int) and
+   --  Dtype_Size the element size (int 1/2/4/8, float 4/8). Len must
+   --  equal the exact product; values above 1 MiB report
+   --  HD5_NO_SPACE (streaming writes are future work). Existing
+   --  files are truncated; partial files may remain on Io_Error.
+   function Hd5_Write_Dataset_File
+     (Path        : Interfaces.C.Strings.chars_ptr;
+      Name        : Interfaces.C.Strings.chars_ptr;
+      Rank        : int;
+      Dims        : access unsigned_long_long;
+      Dtype_Class : int;
+      Dtype_Size  : int;
+      Data        : System.Address;
+      Len         : unsigned_long_long) return int;
+   pragma Export (C, Hd5_Write_Dataset_File, "hd5_write_dataset_file");
+
 end Hd5_Spot.C_API;

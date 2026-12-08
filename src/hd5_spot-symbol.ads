@@ -19,8 +19,6 @@ package Hd5_Spot.Symbol is
    Max_Tree_Nodes : constant Positive := 64;
    Max_Tree_Depth : constant Positive := 8;
 
-   Msg_Symbol_Table : constant Unsigned_16 := 16#0011#;
-
    Group_Btree_Type : constant Unsigned_8 := 0;
    Snod_Version     : constant Unsigned_8 := 1;
    Heap_Version     : constant Unsigned_8 := 0;

@@ -16,7 +16,7 @@ package Streaming_Cases is
    procedure Test_Chunked_Unsupported (T : in out Case_T);
    procedure Test_Read_Plan (T : in out Case_T);
    procedure Test_Stream_File (T : in out Case_T);
-   procedure Test_Writer_Stubs (T : in out Case_T);
+   procedure Test_Writer_Guards (T : in out Case_T);
    procedure Test_C_API (T : in out Case_T);
 
    function Suite return Access_Test_Suite;
