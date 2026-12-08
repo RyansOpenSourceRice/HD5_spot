@@ -6,14 +6,21 @@ pragma SPARK_Mode (Off);
 with System.Address_To_Access_Conversions;
 with System.Storage_Elements;
 with Hd5_Spot.Attributes;
+with Hd5_Spot.Dataset;
 with Hd5_Spot.Groups;
 with Hd5_Spot.Stream_File;
 with Hd5_Spot.Superblock;
+with Hd5_Spot.Writer;
 
 package body Hd5_Spot.C_API is
 
    package U8_Overlay is
      new System.Address_To_Access_Conversions (Unsigned_8);
+
+   --  Dim_C_Array overlays the caller's C dims array (up to 8).
+   type Dim_C_Array is array (0 .. 7) of aliased unsigned_long_long;
+   package Dim_Overlay is
+     new System.Address_To_Access_Conversions (Dim_C_Array);
 
    use type System.Address;
    use Interfaces.C.Strings;
@@ -484,5 +491,107 @@ package body Hd5_Spot.C_API is
       end loop;
       return HD5_OK;
    end Hd5_Read_Attr;
+
+   function Hd5_Write_Dataset_File
+     (Path        : Interfaces.C.Strings.chars_ptr;
+      Name        : Interfaces.C.Strings.chars_ptr;
+      Rank        : int;
+      Dims        : access unsigned_long_long;
+      Dtype_Class : int;
+      Dtype_Size  : int;
+      Data        : System.Address;
+      Len         : unsigned_long_long) return int
+   is
+      use System.Storage_Elements;
+      Dims_Ada : Hd5_Spot.Dataset.Dim_Array := [others => 0];
+      Tmp      : Byte_Buffer (1 .. Buffer_Index (Max_Read_Chunk));
+      Total    : Unsigned_64 := 1;
+      Need     : Unsigned_64;
+      D_Class  : Unsigned_8;
+      D_Flags  : Unsigned_8;
+      D_Size   : Natural;
+      E        : Error_Kind;
+   begin
+      if Path = Null_Ptr or else Name = Null_Ptr
+        or else Dims = null or else Data = System.Null_Address
+      then
+         Note (Bad_Handle);
+         return HD5_BAD_HANDLE;
+      end if;
+      if Rank < 1 or else Rank > 8 then
+         Note (Bad_Layout);
+         return HD5_BAD_LAYOUT;
+      end if;
+      if Dtype_Class = 0 then
+         D_Class := Class_Fixed_Point;
+         D_Flags := Hd5_Spot.Writer.Order_Signed_LE;
+      elsif Dtype_Class = 1 then
+         D_Class := Class_Floating;
+         D_Flags := Hd5_Spot.Writer.Order_Float_LE;
+      elsif Dtype_Class = 2 then
+         D_Class := Class_Fixed_Point;
+         D_Flags := Hd5_Spot.Writer.Order_Unsigned_LE;
+      else
+         Note (Bad_Layout);
+         return HD5_BAD_LAYOUT;
+      end if;
+      if Dtype_Size = 1 or else Dtype_Size = 2
+        or else Dtype_Size = 4 or else Dtype_Size = 8
+      then
+         D_Size := Natural (Dtype_Size);
+      else
+         Note (Bad_Layout);
+         return HD5_BAD_LAYOUT;
+      end if;
+      if D_Class = Class_Floating
+        and then D_Size /= 4 and then D_Size /= 8
+      then
+         Note (Unsupported);
+         return HD5_UNSUPPORTED;
+      end if;
+      if Len > unsigned_long_long (Max_Read_Chunk) then
+         Note (No_Space);
+         return HD5_NO_SPACE;
+      end if;
+      begin
+         for D in 1 .. Natural (Rank) loop
+            Dims_Ada (D) :=
+              Unsigned_64
+                (Dim_Overlay.To_Pointer (Dims.all'Address) (D - 1));
+            if Dims_Ada (D) = 0 then
+               Note (Bad_Layout);
+               return HD5_BAD_LAYOUT;
+            end if;
+            if Total > Unsigned_64'Last / Dims_Ada (D) then
+               Note (Unsupported);
+               return HD5_UNSUPPORTED;
+            end if;
+            Total := Total * Dims_Ada (D);
+         end loop;
+         if Total > Unsigned_64'Last / Unsigned_64 (D_Size) then
+            Note (Unsupported);
+            return HD5_UNSUPPORTED;
+         end if;
+         Need := Total * Unsigned_64 (D_Size);
+         if Need /= Unsigned_64 (Len) then
+            Note (Bad_Layout);
+            return HD5_BAD_LAYOUT;
+         end if;
+         for I in 1 .. Natural (Len) loop
+            Tmp (Buffer_Index (I)) :=
+              U8_Overlay.To_Pointer
+                (Data + Storage_Offset (I - 1)).all;
+         end loop;
+         Hd5_Spot.Groups.Create_Dataset_File
+           (Value (Path), Value (Name), Natural (Rank), Dims_Ada,
+            D_Class, D_Flags, D_Size,
+            Tmp (Tmp'First .. Buffer_Index (Natural (Len))), E);
+      exception
+         when others =>
+            E := Io_Error;
+      end;
+      Note (E);
+      return To_C_Error (E);
+   end Hd5_Write_Dataset_File;
 
 end Hd5_Spot.C_API;

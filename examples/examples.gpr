@@ -12,7 +12,8 @@ project Examples is
    for Exec_Dir use "../bin";
    for Main use ("open_info.adb", "read_chunk.adb", "stream_sum.adb",
                  "list_group.adb", "read_dataset.adb",
-                 "list_attrs.adb", "read_attr.adb");
+                 "list_attrs.adb", "read_attr.adb",
+                 "write_dataset.adb");
    for Create_Missing_Dirs use "True";
 
    package Compiler is

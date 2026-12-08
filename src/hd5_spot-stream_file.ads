@@ -21,6 +21,14 @@ package Hd5_Spot.Stream_File is
       H      : out Handle;
       Error  : out Error_Kind);
 
+   --  Create (or truncate) for streaming writes. Same error rules
+   --  as Open_Read. A created file reads back through Open_Read;
+   --  there is no append mode in v0.5.0.
+   procedure Create_Write
+     (Path   : String;
+      H      : out Handle;
+      Error  : out Error_Kind);
+
    procedure Close (H : Handle);
 
    function Is_Open (H : Handle) return Boolean;
@@ -32,6 +40,16 @@ package Hd5_Spot.Stream_File is
      (H      : Handle;
       Offset : File_Offset;
       Buf    : out Byte_Buffer;
+      Error  : out Error_Kind);
+
+   --  Write exactly Buf'Length bytes at absolute Offset from Buf.
+   --  Short writes extend the file; OS failures are Io_Error. Empty
+   --  buffers are Bad_Offset (callers size writes from planned
+   --  metadata, so empties are always caller bugs).
+   procedure Write_At
+     (H      : Handle;
+      Offset : File_Offset;
+      Buf    : Byte_Buffer;
       Error  : out Error_Kind);
 
    --  File size in bytes (for pre-sizing streaming plans).

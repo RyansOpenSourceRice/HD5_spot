@@ -10,13 +10,13 @@ full HDF5 reader/writer in Ada with SPARK assurance. The starting point
 is SPARK Silver plus tests — not the end state.
 
 > **Early-build notice.** This repository is under active construction.
-> It reads a subset: superblock versions 0/2/3, contiguous little-endian
+> It reads a subset (superblock versions 0/2/3, contiguous little-endian
 > integer/float datasets, scalar little-endian integer/float attributes,
-> and old-style groups (B-tree v1, SNOD, local heap), through a streaming
-> API. Chunked, compressed, compact, filtered, array/string attributes,
-> and dense attribute storage are reported as `Unsupported`, never
-> misread. Writing is not implemented yet. See `ROADMAP.md` for what
-> works, what does not, and what is planned.
+> old-style groups) through a streaming API, and writes single
+> contiguous little-endian integer/float datasets. Chunked, compressed,
+> compact, filtered, array/string attributes, dense attribute storage,
+> and multi-dataset files are reported as `Unsupported`, never misread.
+> See `ROADMAP.md` for what works, what does not, and what is planned.
 
 ## Why this shape
 
@@ -29,10 +29,10 @@ is SPARK Silver plus tests — not the end state.
   anything with a 64-bit Ada toolchain is expected to work.
 - **C-callable.** `Hd5_Spot.C_API` exports `hd5_open`, `hd5_close`,
   `hd5_read_at`, `hd5_superblock`, `hd5_list_names`, `hd5_list_attrs`,
-  `hd5_attr_size`, `hd5_read_attr`, and `hd5_last_error` with a stable
-  error-code ABI (`include/hd5_spot.h`), so C programs can call the
-  library without an Ada toolchain. Static linking requires the
-  standard `adainit`/`adafinal` pair around use
+  `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`, and
+  `hd5_last_error` with a stable error-code ABI (`include/hd5_spot.h`),
+  so C programs can call the library without an Ada toolchain. Static
+  linking requires the standard `adainit`/`adafinal` pair around use
   (see `tests/e2e_c_smoke.c`).
 
 ## Layout
@@ -40,9 +40,9 @@ is SPARK Silver plus tests — not the end state.
 ```text
 src/        library (Hd5_Spot + Superblock/Dataset/Symbol/Attributes/Groups/Stream_File/Writer/C_API)
 include/    public C header (hd5_spot.h)
-tests/      AUnit suites (Superblock, Streaming, Symbol, Attributes) + runner (tests.gpr),
-            E2E oracle (e2e_oracle.sh, make_attr_fixtures.py) + C smoke (c_smoke.gpr)
-examples/   open_info / read_chunk / stream_sum / list_group / read_dataset / list_attrs / read_attr
+tests/      AUnit suites (Superblock, Streaming, Symbol, Attributes, Writer) + runner (tests.gpr),
+            E2E oracle (e2e_oracle.sh, make_attr_fixtures.py) + C smoke/write (c_smoke.gpr)
+examples/   open_info / read_chunk / stream_sum / list_group / read_dataset / list_attrs / read_attr / write_dataset
 ```
 
 ## Build / test / prove

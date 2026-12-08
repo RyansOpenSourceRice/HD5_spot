@@ -2,7 +2,7 @@
 # Copyright 2026 Ryan
 # SPDX-License-Identifier: Apache-2.0
 #
-# End-to-end oracle for hd5_spot v0.4.0: build fixtures with h5import
+# End-to-end oracle for hd5_spot v0.5.0: build fixtures with h5import
 # and h5py, then check list_group / read_dataset / list_attrs /
 # read_attr against h5ls / h5dump.
 # Needs: h5import h5dump h5ls alr gprbuild gcc-able toolchain,
@@ -199,6 +199,52 @@ if python3 -c "import h5py" 2>/dev/null; then
   fi
 else
   echo "skip: h5py absent, attribute oracle skipped"
+fi
+
+# 7. write path: our library writes, third-party tools verify,
+#    our reader reads back. Needs python3 for expected bytes.
+if command -v python3 >/dev/null 2>&1; then
+  if "$BIN/e2e_c_write" "$TMP/wrote.h5"; then
+    ok "c write runs"
+  else
+    no "c write runs"
+  fi
+  if [ "$("$BIN/list_group" "$TMP/wrote.h5" /)" = "wdata" ]; then
+    ok "written file lists"
+  else
+    no "written file lists"
+  fi
+  h5dump -d /wdata -o "$TMP/exp_wrote.bin" -b "$TMP/wrote.h5" >/dev/null
+  python3 -c "import struct,sys; sys.stdout.buffer.write(struct.pack('<24i',*range(1,25)))" > "$TMP/want_wrote.bin"
+  if cmp -s "$TMP/exp_wrote.bin" "$TMP/want_wrote.bin"; then
+    ok "h5dump reads our file"
+  else
+    no "h5dump reads our file"
+  fi
+  "$BIN/read_dataset" "$TMP/wrote.h5" /wdata > "$TMP/got_wrote.bin" || {
+    no "read back written file runs"
+  }
+  if cmp -s "$TMP/got_wrote.bin" "$TMP/want_wrote.bin"; then
+    ok "write round trip matches"
+  else
+    no "write round trip matches"
+  fi
+  # Ada example writes too (same values, rank 1 to cover both)
+  "$BIN/write_dataset" "$TMP/awrote.h5" adata 4 1 24 || {
+    echo "FAIL ada write"
+    exit 1
+  }
+  "$BIN/read_dataset" "$TMP/awrote.h5" /adata > "$TMP/got_awrote.bin" || {
+    no "read back ada file runs"
+  }
+  python3 -c "import struct,sys; sys.stdout.buffer.write(struct.pack('<24i',*range(1,25)))" > "$TMP/want_awrote.bin"
+  if cmp -s "$TMP/got_awrote.bin" "$TMP/want_awrote.bin"; then
+    ok "ada write round trip matches"
+  else
+    no "ada write round trip matches"
+  fi
+else
+  echo "skip: python3 absent, write oracle skipped"
 fi
 
 echo "e2e: $pass passed, $fail failed"

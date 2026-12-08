@@ -160,18 +160,21 @@ package body Streaming_Cases is
       Assert (not Stream_File.Is_Open (FH), "closed");
    end Test_Stream_File;
 
-   procedure Test_Writer_Stubs (T : in out Case_T) is
+   procedure Test_Writer_Guards (T : in out Case_T) is
       pragma Unreferenced (T);
       W_Buf : Byte_Buffer (1 .. 64) := [others => 0];
       W_Last : Natural := 0;
       W_Err : Error_Kind;
-      Dims_1 : constant Dim_Array := [others => 1];
    begin
-      Writer.Encode_Superblock (W_Buf, W_Last, W_Err);
-      Assert (W_Err = Unsupported, "superblock writer is Unsupported");
-      Writer.Append_Contiguous_Dataset (W_Buf, W_Last, 1, Dims_1, W_Err);
-      Assert (W_Err = Unsupported, "dataset writer is Unsupported");
-   end Test_Writer_Stubs;
+      --  The stub shapes are gone: the writer encodes for real now
+      --  (full coverage lives in Writer_Cases). Here only the
+      --  argument guards get a poke.
+      Writer.Encode_Superblock (W_Buf, W_Last, 100, 48, W_Err);
+      Assert (W_Err = None and then W_Last = 48, "superblock encodes");
+      W_Last := 0;
+      Writer.Encode_Superblock (W_Buf (1 .. 40), W_Last, 100, 48, W_Err);
+      Assert (W_Err = No_Space, "short buffer refused");
+   end Test_Writer_Guards;
 
    procedure Test_C_API (T : in out Case_T) is
       pragma Unreferenced (T);
@@ -200,7 +203,7 @@ package body Streaming_Cases is
    Chunk_Case  : aliased Runner.Test_Case;
    Plan_Case   : aliased Runner.Test_Case;
    Stream_Case : aliased Runner.Test_Case;
-   Write_Case  : aliased Runner.Test_Case;
+   Write_Case   : aliased Runner.Test_Case;
    C_Case      : aliased Runner.Test_Case;
 
    function Suite return Access_Test_Suite is
@@ -211,7 +214,7 @@ package body Streaming_Cases is
         Test_Chunked_Unsupported'Access);
       Runner.Create (Plan_Case, "read plan", Test_Read_Plan'Access);
       Runner.Create (Stream_Case, "stream file", Test_Stream_File'Access);
-      Runner.Create (Write_Case, "writer stubs", Test_Writer_Stubs'Access);
+      Runner.Create (Write_Case, "writer guards", Test_Writer_Guards'Access);
       Runner.Create (C_Case, "C API", Test_C_API'Access);
       S.Add_Test (Loc_Case'Access);
       S.Add_Test (Chunk_Case'Access);

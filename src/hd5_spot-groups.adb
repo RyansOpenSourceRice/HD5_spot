@@ -3,6 +3,8 @@
 
 pragma SPARK_Mode (Off);
 
+with Hd5_Spot.Writer;
+
 package body Hd5_Spot.Groups is
 
    use Hd5_Spot.Stream_File;
@@ -658,5 +660,147 @@ package body Hd5_Spot.Groups is
       Len := D_Len;
       Error := None;
    end Read_Attribute;
+
+   procedure Create_Dataset_File
+     (Path    : String;
+      Name    : String;
+      Rank    : Natural;
+      Dims    : Dataset.Dim_Array;
+      D_Class : Unsigned_8;
+      D_Flags : Unsigned_8;
+      D_Size  : Natural;
+      Data    : Byte_Buffer;
+      Error   : out Error_Kind)
+   is
+      use Hd5_Spot.Writer;
+      Layout : File_Layout;
+      Img    : Byte_Buffer (1 .. Buffer_Index (4096));
+      Last   : Natural := 0;
+      H      : Stream_File.Handle;
+      E      : Error_Kind;
+      Sent   : Unsigned_64 := 0;
+   begin
+      Error := Bad_Layout;
+
+      if Name'Length = 0 or else Name'Length > 256 then
+         return;
+      end if;
+      for I in 1 .. Name'Length loop
+         if Name (Name'First + (I - 1)) = '/' then
+            Error := Unsupported;
+            return;
+         end if;
+      end loop;
+
+      Plan_Dataset_File
+        (Name'Length, Rank, Dims, D_Class, D_Flags, D_Size,
+         Unsigned_64 (Data'Length), Layout, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if Layout.Meta_End > 4096 then
+         Error := Unsupported;
+         return;
+      end if;
+
+      --  One contiguous metadata image: superblock, group header,
+      --  B-tree, SNOD, heap, dataset header. Sizes match the plan
+      --  by construction; the checks below turn any drift into an
+      --  error instead of a corrupt file.
+      Encode_Superblock (Img, Last, Layout.Eof_At, Layout.Root_Addr, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if File_Offset (Last) /= Layout.Root_Addr then
+         Error := Bad_Layout;
+         return;
+      end if;
+      Encode_Group_Header
+        (Img, Last, Layout.Btree_Addr, Layout.Heap_Addr, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if File_Offset (Last) /= Layout.Btree_Addr then
+         Error := Bad_Layout;
+         return;
+      end if;
+      Encode_Btree_1 (Img, Last, Layout.Snod_Addr, 8, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if File_Offset (Last) /= Layout.Snod_Addr then
+         Error := Bad_Layout;
+         return;
+      end if;
+      Encode_Snod_1 (Img, Last, 8, Layout.Dset_Addr, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if File_Offset (Last) /= Layout.Heap_Addr then
+         Error := Bad_Layout;
+         return;
+      end if;
+      Encode_Heap (Img, Last, Name, Layout.Heap_Seg, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if File_Offset (Last) /= Layout.Dset_Addr then
+         Error := Bad_Layout;
+         return;
+      end if;
+      Encode_Dataset_Header
+        (Img, Last, Rank, Dims, D_Class, D_Flags, D_Size,
+         Layout.Data_Addr, Layout.Data_Size, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if File_Offset (Last) /= Layout.Data_Addr then
+         Error := Bad_Layout;
+         return;
+      end if;
+
+      Stream_File.Create_Write (Path, H, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Stream_File.Write_At
+        (H, 0, Img (Img'First .. Img'First + Natural (Layout.Meta_End) - 1), E);
+      if E /= None then
+         Stream_File.Close (H);
+         Error := E;
+         return;
+      end if;
+      while Sent < Unsigned_64 (Data'Length) loop
+         declare
+            Want : constant Unsigned_64 :=
+              Unsigned_64'Min
+                (Unsigned_64 (Data'Length) - Sent,
+                 Unsigned_64 (Max_Read_Chunk));
+            First : constant Buffer_Index :=
+              Data'First + Natural (Sent);
+            Got : constant Natural := Natural (Want);
+         begin
+            Stream_File.Write_At
+              (H, Layout.Data_Addr + Sent,
+               Data (First .. First + Got - 1), E);
+            if E /= None then
+               Stream_File.Close (H);
+               Error := E;
+               return;
+            end if;
+            Sent := Sent + Want;
+         end;
+      end loop;
+      Stream_File.Close (H);
+      Error := None;
+   end Create_Dataset_File;
 
 end Hd5_Spot.Groups;

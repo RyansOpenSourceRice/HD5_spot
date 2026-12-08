@@ -42,8 +42,8 @@ pref:StreamBackend a pref:Component ;
     pref:state "in-progress" .
 
 pref:Writer a pref:Component ;
-    rdfs:label "Writer (stubbed until v0.5.0)" ;
-    pref:state "planned" .
+    rdfs:label "Writer (single contiguous datasets, v0.5.0)" ;
+    pref:state "complete" .
 
 pref:SymbolParse a pref:Component ;
     rdfs:label "Symbol parsers (message, B-tree v1, SNOD, heap)" ;
@@ -82,7 +82,11 @@ pref:M_V040 a pref:Milestone ;
     pref:status "complete" .
 
 pref:M_V050 a pref:Milestone ;
-    rdfs:label "v0.5.0 write path" ;
+    rdfs:label "v0.5.0 single-dataset write path" ;
+    pref:status "complete" .
+
+pref:M_V060 a pref:Milestone ;
+    rdfs:label "v0.6.0 chunked reads" ;
     pref:status "not-started" .
 
 pref:D_StreamingFirst a pref:Decision ;

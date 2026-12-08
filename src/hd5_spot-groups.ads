@@ -11,6 +11,7 @@
 pragma SPARK_Mode (Off);
 
 with Hd5_Spot.Attributes;
+with Hd5_Spot.Dataset;
 with Hd5_Spot.Stream_File;
 with Hd5_Spot.Symbol; use Hd5_Spot.Symbol;
 
@@ -106,5 +107,23 @@ package Hd5_Spot.Groups is
       Value       : out Byte_Buffer;
       Len         : out Natural;
       Error       : out Error_Kind);
+
+   --  Create a new single-dataset file: v2 superblock, root group
+   --  with one link (Name, no slashes), contiguous dataset, then
+   --  the value bytes streamed from Data. Rank is 1 .. 8, Dims holds
+   --  the current sizes, D_Class is 0 (fixed-point) or 1 (float),
+   --  D_Flags the order byte, D_Size the element size. Data'Length
+   --  must equal the exact product; partial files on Io_Error are
+   --  left in place and reported.
+   procedure Create_Dataset_File
+     (Path    : String;
+      Name    : String;
+      Rank    : Natural;
+      Dims    : Dataset.Dim_Array;
+      D_Class : Unsigned_8;
+      D_Flags : Unsigned_8;
+      D_Size  : Natural;
+      Data    : Byte_Buffer;
+      Error   : out Error_Kind);
 
 end Hd5_Spot.Groups;

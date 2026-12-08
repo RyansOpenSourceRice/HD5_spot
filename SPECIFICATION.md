@@ -1,4 +1,4 @@
-# SPECIFICATION — hd5_spot v0.4.0
+# SPECIFICATION — hd5_spot v0.5.0
 
 Authoritative behavioral contract. `DESIGN.md` explains why; this file says what.
 `ROADMAP.md` records what is planned. Change the behavior → update this file
@@ -6,7 +6,8 @@ and `CHANGELOG.md` in the same change.
 
 ## 1. Scope
 
-Attribute-read subset, read-only. Root package `Hd5_Spot`, crate/GPR `hd5_spot`.
+Single-dataset write subset, read-only otherwise. Root package
+`Hd5_Spot`, crate/GPR `hd5_spot`.
 
 - Superblock versions 0 (root via the symbol-table entry's header
   address), 2, 3 (root via the object-header address).
@@ -38,17 +39,27 @@ Attribute-read subset, read-only. Root package `Hd5_Spot`, crate/GPR `hd5_spot`.
   caller-owned chunks.
 - C API: `hd5_open`, `hd5_close`, `hd5_read_at`, `hd5_superblock`,
   `hd5_last_error`, `hd5_list_names`, `hd5_list_attrs`,
-  `hd5_attr_size`, `hd5_read_attr` (no new error codes; see rule 15).
-- Out of scope in v0.4.0: chunked/compact/filtered datasets,
+  `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`
+  (no new error codes; see rule 15).
+- Writing: one contiguous little-endian integer/float dataset per
+  file, at a single root-level link (no slashes). Files carry a
+  version-2 superblock (offsets/lengths 8, Jenkins lookup3
+  checksum), a one-link old-style group (K-sized B-tree and SNOD
+  nodes, local heap with one free block), and a version-1 dataset
+  header (dataspace without maxima, datatype, contiguous layout
+  v3). The value streams from the caller buffer in chunks; values
+  above 1 MiB report `HD5_NO_SPACE`. Existing files are truncated;
+  partial files may remain after `Io_Error`.
+- Out of scope in v0.5.0: multi-dataset and nested-group writes,
   non-scalar attributes (arrays), string/enum/compound/variable-length
   attribute data, dense/fractal-heap attribute storage, object header
-  v2, big-endian data, symbolic links (whole-group Unsupported on
-  encounter), B-tree descent beyond Max_Tree_Depth levels or
-  Max_Tree_Nodes nodes, groups above Max_Links entries, objects above
-  Max_Attrs attributes, names above Max_Name_Len/Max_Attr_Name bytes,
-  attribute messages above 1024 bytes, dataset messages above 120
-  bytes, headers above 4 KiB (all Unsupported, never a misread).
-  Writing is not implemented yet.
+  v2, big-endian data, chunked/compact/filtered datasets, symbolic
+  links (whole-group Unsupported on encounter), B-tree descent beyond
+  Max_Tree_Depth levels or Max_Tree_Nodes nodes, groups above
+  Max_Links entries, objects above Max_Attrs attributes, names above
+  Max_Name_Len/Max_Attr_Name bytes, attribute messages above 1024
+  bytes, dataset messages above 120 bytes, headers above 4 KiB (all
+  Unsupported, never a misread).
 
 ## 2. Types
 
@@ -133,9 +144,15 @@ Attribute-read subset, read-only. Root package `Hd5_Spot`, crate/GPR `hd5_spot`.
     requires `Len` to equal that size exactly (anything else is
     `HD5_NO_SPACE`), and short listing buffers report `HD5_NO_SPACE`
     with the total still in `*count`.
-15. The writer (`Hd5_Spot.Writer`) returns `Unsupported` for every call.
-    The procedure shapes are published so the C ABI stays stable when
-    writing lands.
+15. The writer (`Hd5_Spot.Writer`) encodes version-2 superblocks,
+    one-link group structures, and contiguous dataset headers; every
+    byte pattern mirrors third-party files field by field. Unsigned
+    data uses the fixed-point layout with a clear order byte, so the
+    value bytes are exact and only the display class is signed.
+    `hd5_write_dataset_file` validates everything upfront (rank,
+    sizes, product, exact length) and reports `Bad_Layout` for
+    malformed input, `Unsupported` for valid-but-unemittable kinds,
+    `No_Space` for values above 1 MiB.
 16. The C boundary never propagates an Ada exception. Every wrapper
     catches all exceptions and returns a code; `hd5_last_error` text is
     valid until the next call on the calling thread's sequence. C
@@ -153,11 +170,15 @@ Attribute-read subset, read-only. Root package `Hd5_Spot`, crate/GPR `hd5_spot`.
 ## 4. Verification
 
 `alr build`, AUnit suites via `alr test` (Superblock + Streaming +
-Symbol + Attributes: 29 routines on synthetic structures),
-`gnatprove --mode=silver --level=2` with zero unproved checks, and the
-E2E oracle (`tests/e2e_oracle.sh`): dataset fixtures generated with
-`h5import`, attribute fixtures with `h5py` (`libver='earliest'`,
-v1 headers), group listings, dataset bytes, and attribute values
-diffed against `h5ls`/`h5dump`, negatives (big-endian, chunked,
-string/array attributes, missing names) refused, plus a C smoke test
-built with `gprbuild` (binder elaboration) against the public header.
+Symbol + Attributes + Writer: 38 routines on synthetic structures
+plus a temp-file round trip), `gnatprove --mode=silver --level=2`
+with zero unproved checks, and the E2E oracle
+(`tests/e2e_oracle.sh`): dataset fixtures generated with `h5import`,
+attribute fixtures with `h5py` (`libver='earliest'`, v1 headers),
+written files generated by the library itself and verified with
+`h5dump`/`h5ls` plus a byte-identical read-back through the reader,
+group listings, dataset bytes, and attribute values diffed against
+`h5ls`/`h5dump`, negatives (big-endian, chunked, string/array
+attributes, missing names, malformed write requests) refused, plus C
+smoke tests built with `gprbuild` (binder elaboration) against the
+public header.
