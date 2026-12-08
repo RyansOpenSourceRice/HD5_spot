@@ -9,7 +9,8 @@ repos:
       - id: codespell
         # crate = Alire package unit (alire.toml/.gpr), not a typo of "create".
         # hd5 = Hierarchical Data Format 5 file signature name, not a typo.
-        args: [-L, crate, -L, hd5]
+        # textin = h5import INPUT-CLASS keyword, not a typo of "text in".
+        args: [-L, crate, -L, hd5, -L, textin]
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.6.0
     hooks:
