@@ -44,8 +44,19 @@ datatypes, any writing. These return `Unsupported`, never a misread.
   round-trip E2E, one more C API function (no new error codes).
 - v0.6.0: chunked reads, then filters (shuffle, deflate) via a C `zlib`
   shim outside the SPARK boundary.
-- v0.6.0: chunked reads, then filters (shuffle, deflate) via a C `zlib`
-  shim outside the SPARK boundary.
+- v0.7.0: multi-dataset and nested-group writes (planner and encoder
+  generalization of the v0.5.0 single-dataset path; still contiguous
+  little-endian integer/float values only).
+- v0.8.0: attribute writes (scalar little-endian integer/float
+  `0x000C` messages mirroring the v0.4.0 read subset, including
+  object-header growth handling).
+- v0.9.0: chunked writes (chunked layout and chunk indexing on write,
+  verified against the v0.6.0 read path; single-shot first, streaming
+  later).
+- v0.10.0+: remaining HD5 read coverage — compact datasets, dense
+  and fractal-heap attribute storage, object header v2 — each promoted
+  from `Unsupported` to supported with oracle fixtures in its own
+  milestone.
 - v1.0.0: stabilized C ABI, proof level above Silver on the parsing core,
   500 TiB streaming soak tests.
 

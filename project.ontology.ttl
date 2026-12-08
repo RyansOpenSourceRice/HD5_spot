@@ -89,6 +89,22 @@ pref:M_V060 a pref:Milestone ;
     rdfs:label "v0.6.0 chunked reads" ;
     pref:status "not-started" .
 
+pref:M_V070 a pref:Milestone ;
+    rdfs:label "v0.7.0 multi-dataset and nested-group writes" ;
+    pref:status "not-started" .
+
+pref:M_V080 a pref:Milestone ;
+    rdfs:label "v0.8.0 attribute writes" ;
+    pref:status "not-started" .
+
+pref:M_V090 a pref:Milestone ;
+    rdfs:label "v0.9.0 chunked writes" ;
+    pref:status "not-started" .
+
+pref:M_V100 a pref:Milestone ;
+    rdfs:label "v0.10.0+ compact datasets, dense attributes, object header v2" ;
+    pref:status "not-started" .
+
 pref:D_StreamingFirst a pref:Decision ;
     rdfs:label "Streaming-first, no whole-file loads" ;
     pref:rationale "The 500 TiB scale goal must hold from day one." .
