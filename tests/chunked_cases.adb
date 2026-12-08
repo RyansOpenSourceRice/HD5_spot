@@ -95,6 +95,44 @@ package body Chunked_Cases is
       Put_LE32 (Node, 65, 0);
    end Make_Single_Node;
 
+   --  Four-entry v1 chunk B-tree node: 8x8 dataset, 4x4 chunks,
+   --  size 64 each, origins (0,0),(0,4),(4,0),(4,4), children
+   --  4016/4080/4144/4208, terminator 0. Buffer is 8 KiB to meet
+   --  the Parse_Chunk_Node precondition.
+   procedure Make_Multi_Node (Node : out Byte_Buffer) is
+      P : Buffer_Index;
+   begin
+      Node := [others => 0];
+      Node (1) := Character'Pos ('T');
+      Node (2) := Character'Pos ('R');
+      Node (3) := Character'Pos ('E');
+      Node (4) := Character'Pos ('E');
+      Node (5) := 1;
+      Node (6) := 0;
+      Put_LE16 (Node, 7, 4);
+      for I in 9 .. 24 loop
+         Node (Buffer_Index (I)) := 16#FF#;
+      end loop;
+      P := 25;
+      declare
+         Origins : array (1 .. 4, 1 .. 2) of Unsigned_64 :=
+           ((0, 0), (0, 4), (4, 0), (4, 4));
+         Addrs   : array (1 .. 4) of Unsigned_64 :=
+           (4016, 4080, 4144, 4208);
+      begin
+         for K in 1 .. 4 loop
+            Put_LE32 (Node, P, 64);
+            Put_LE32 (Node, P + 4, 0);
+            Put_LE64 (Node, P + 8, Origins (K, 1));
+            Put_LE64 (Node, P + 16, Origins (K, 2));
+            Put_LE64 (Node, P + 24, 0);
+            Put_LE64 (Node, P + 32, Addrs (K));
+            P := P + 40;
+         end loop;
+      end;
+      Put_LE32 (Node, P, 0);
+   end Make_Multi_Node;
+
    procedure Test_Chunked_Layout (T : in out Case_T) is
       pragma Unreferenced (T);
       Hdr : Byte_Buffer (1 .. 128);
@@ -127,24 +165,68 @@ package body Chunked_Cases is
       Assert (Addr = 4016, "chunk at 4016");
    end Test_Single_Chunk_Node;
 
-   procedure Test_Multi_Chunk_Refused (T : in out Case_T) is
+   procedure Test_Multi_Chunk_Layout (T : in out Case_T) is
       pragma Unreferenced (T);
       Hdr : Byte_Buffer (1 .. 128);
       View : Dataset_View;
       Error : Error_Kind;
    begin
-      --  Dataset 8x8 with 4x4 chunks: valid layout, but our
-      --  single-chunk fast path refuses (never misreads).
+      --  Dataset 8x8 with 4x4 chunks: exact division, 4 chunks.
       Make_Chunked_Header (Hdr);
-      --  dataspace to 8x8
       Put_LE64 (Hdr, 33, 8);
       Put_LE64 (Hdr, 41, 8);
-      --  chunk dims to 4x4 (keep elem 4)
       Put_LE32 (Hdr, 84, 4);
       Put_LE32 (Hdr, 88, 4);
       Locate (Hdr, Hdr'First, 8, 8, View, Error);
-      Assert (Error = Unsupported, "multi-chunk refused");
-   end Test_Multi_Chunk_Refused;
+      Assert (Error = None, "multi layout parses, got " & Error'Image);
+      Assert (View.Is_Chunked, "is chunked");
+      Assert (View.Data_Size = 256, "256 bytes");
+      Assert (View.Chunk_Btree = 5000, "btree kept");
+   end Test_Multi_Chunk_Layout;
+
+   procedure Test_Multi_Chunk_Node (T : in out Case_T) is
+      pragma Unreferenced (T);
+      Hdr  : Byte_Buffer (1 .. 128);
+      Node : Byte_Buffer (1 .. 8_192);
+      View : Dataset_View;
+      Plan : Chunk_Plan;
+      Error : Error_Kind;
+   begin
+      Make_Chunked_Header (Hdr);
+      Put_LE64 (Hdr, 33, 8);
+      Put_LE64 (Hdr, 41, 8);
+      Put_LE32 (Hdr, 84, 4);
+      Put_LE32 (Hdr, 88, 4);
+      Locate (Hdr, Hdr'First, 8, 8, View, Error);
+      Assert (Error = None, "locate for node test");
+      Make_Multi_Node (Node);
+      Parse_Chunk_Node (Node, Node'First, 8, View, Plan, Error);
+      Assert (Error = None, "node parses, got " & Error'Image);
+      Assert (Plan.Count = 4, "4 chunks");
+      Assert (Plan.Chunk_Bytes = 64, "64 bytes per chunk");
+      Assert (Plan.Entries (1).Addr = 4016, "chunk 0 at 4016");
+      Assert (Plan.Entries (2).Addr = 4080, "chunk 1 at 4080");
+      Assert (Plan.Entries (3).Addr = 4144, "chunk 2 at 4144");
+      Assert (Plan.Entries (4).Addr = 4208, "chunk 3 at 4208");
+      Assert (Plan.Entries (2).Origin (2) = 4, "origin (0,4)");
+      Assert (Plan.Entries (3).Origin (1) = 4, "origin (4,0)");
+   end Test_Multi_Chunk_Node;
+
+   procedure Test_Partial_Edge_Refused (T : in out Case_T) is
+      pragma Unreferenced (T);
+      Hdr : Byte_Buffer (1 .. 128);
+      View : Dataset_View;
+      Error : Error_Kind;
+   begin
+      --  10x10 with 4x4 chunks leaves a partial edge: Unsupported.
+      Make_Chunked_Header (Hdr);
+      Put_LE64 (Hdr, 33, 10);
+      Put_LE64 (Hdr, 41, 10);
+      Put_LE32 (Hdr, 84, 4);
+      Put_LE32 (Hdr, 88, 4);
+      Locate (Hdr, Hdr'First, 8, 8, View, Error);
+      Assert (Error = Unsupported, "partial edge refused");
+   end Test_Partial_Edge_Refused;
 
    procedure Test_Filtered_Refused (T : in out Case_T) is
       pragma Unreferenced (T);
@@ -164,6 +246,8 @@ package body Chunked_Cases is
    Chunk_Layout_Case : aliased Runner.Test_Case;
    Chunk_Node_Case   : aliased Runner.Test_Case;
    Chunk_Multi_Case  : aliased Runner.Test_Case;
+   Chunk_MNode_Case  : aliased Runner.Test_Case;
+   Chunk_Part_Case   : aliased Runner.Test_Case;
    Chunk_Filt_Case   : aliased Runner.Test_Case;
 
    function Suite return Access_Test_Suite is
@@ -173,13 +257,19 @@ package body Chunked_Cases is
         Test_Chunked_Layout'Access);
       Runner.Create (Chunk_Node_Case, "single chunk node",
         Test_Single_Chunk_Node'Access);
-      Runner.Create (Chunk_Multi_Case, "multi-chunk refused",
-        Test_Multi_Chunk_Refused'Access);
+      Runner.Create (Chunk_Multi_Case, "multi-chunk layout",
+        Test_Multi_Chunk_Layout'Access);
+      Runner.Create (Chunk_MNode_Case, "multi-chunk node",
+        Test_Multi_Chunk_Node'Access);
+      Runner.Create (Chunk_Part_Case, "partial edge refused",
+        Test_Partial_Edge_Refused'Access);
       Runner.Create (Chunk_Filt_Case, "filtered refused",
         Test_Filtered_Refused'Access);
       S.Add_Test (Chunk_Layout_Case'Access);
       S.Add_Test (Chunk_Node_Case'Access);
       S.Add_Test (Chunk_Multi_Case'Access);
+      S.Add_Test (Chunk_MNode_Case'Access);
+      S.Add_Test (Chunk_Part_Case'Access);
       S.Add_Test (Chunk_Filt_Case'Access);
       return S;
    end Suite;

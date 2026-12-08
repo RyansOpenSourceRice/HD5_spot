@@ -78,9 +78,10 @@ package body Hd5_Spot.Dataset is
       Error := None;
    end Finish_Locate;
 
-   --  Chunked single-chunk validation: chunk dims must equal the
-   --  dataset dims exactly and the trailing layout dim must equal
-   --  the element size. Multi-chunk shapes refuse here with
+   --  Chunked validation: chunk dims must divide the dataset dims
+   --  exactly (no partial edges) with at most Max_Chunks chunks, and
+   --  the trailing layout dim must equal the element size. Shapes
+   --  needing more chunks or partial edges refuse here with
    --  Unsupported (no I/O, never a misread).
    procedure Finish_Chunked_Locate
      (Rank       : Natural;
@@ -95,8 +96,11 @@ package body Hd5_Spot.Dataset is
       View       : out Dataset_View;
       Error      : out Error_Kind)
    is
-      Total    : Unsigned_64 := 1;
-      Data_Len : Unsigned_64;
+      Total       : Unsigned_64 := 1;
+      Chunk_Elems : Unsigned_64 := 1;
+      Num_Chunks  : Unsigned_64 := 1;
+      Data_Len    : Unsigned_64;
+      Chunk_Bytes : Unsigned_64;
    begin
       View :=
         (Rank        => 0,
@@ -120,24 +124,65 @@ package body Hd5_Spot.Dataset is
       if Dim_Count /= Rank + 1 then
          return;
       end if;
+      if D_Size not in 1 | 2 | 4 | 8 then
+         return;
+      end if;
       if C_Elem /= D_Size then
          return;
       end if;
       for D in 1 .. Max_Dims loop
          exit when D > Rank;
-         if Dims (D) = 0 or else C_Dims (D) /= Dims (D) then
+         if Dims (D) = 0
+           or else C_Dims (D) = 0
+           or else C_Dims (D) > Dims (D)
+           or else Dims (D) mod C_Dims (D) /= 0
+         then
             return;
          end if;
+         declare
+            G : constant Unsigned_64 := Dims (D) / C_Dims (D);
+         begin
+            if G = 0 or else G > Unsigned_64 (Max_Chunks) then
+               return;
+            end if;
+            if Num_Chunks > Unsigned_64 (Max_Chunks) / G then
+               return;
+            end if;
+            Num_Chunks := Num_Chunks * G;
+            if Num_Chunks > Unsigned_64 (Max_Chunks) then
+               return;
+            end if;
+         end;
          if Total > Unsigned_64'Last / Dims (D) then
             return;
          end if;
          Total := Total * Dims (D);
+         if Chunk_Elems > Unsigned_64'Last / C_Dims (D) then
+            return;
+         end if;
+         Chunk_Elems := Chunk_Elems * C_Dims (D);
       end loop;
 
+      if Chunk_Elems = 0 or else Total mod Chunk_Elems /= 0 then
+         return;
+      end if;
+      if Total / Chunk_Elems /= Num_Chunks then
+         return;
+      end if;
       if Total > Unsigned_64'Last / Unsigned_64 (D_Size) then
          return;
       end if;
       Data_Len := Total * Unsigned_64 (D_Size);
+      if Chunk_Elems > Unsigned_64'Last / Unsigned_64 (D_Size) then
+         return;
+      end if;
+      Chunk_Bytes := Chunk_Elems * Unsigned_64 (D_Size);
+      if Chunk_Bytes = 0
+        or else Chunk_Bytes > Unsigned_64 (Unsigned_32'Last)
+        or else Data_Len /= Num_Chunks * Chunk_Bytes
+      then
+         return;
+      end if;
 
       View :=
         (Rank        => Rank,
@@ -250,6 +295,233 @@ package body Hd5_Spot.Dataset is
       Data_Addr := Child;
       Error := None;
    end Parse_Single_Chunk_Node;
+
+   procedure Parse_Chunk_Node
+     (Buf      : Byte_Buffer;
+      Node_Pos : Buffer_Index;
+      S_Off    : Natural;
+      View     : Dataset_View;
+      Plan     : out Chunk_Plan;
+      Error    : out Error_Kind)
+   is
+      Used       : Unsigned_16;
+      Key_Size   : Natural;
+      Entry_Size : Natural;
+      P          : Buffer_Index;
+      C_Size     : Unsigned_32;
+      F_Mask     : Unsigned_32;
+      Child      : Unsigned_64;
+      Undefined  : Unsigned_64;
+      Elem_Size  : Natural;
+      Chunk_E    : Unsigned_64 := 1;
+      Expected   : Unsigned_64 := 1;
+      C_Bytes    : Unsigned_64;
+      Origin     : Dim_Array := [others => 0];
+      Prev       : Dim_Array := [others => 0];
+      Have_Prev  : Boolean := False;
+   begin
+      for I in Plan.Entries'Range loop
+         Plan.Entries (I) := (Origin => [others => 0], Addr => 0);
+      end loop;
+      Plan.Count := 0;
+      Plan.Chunk_Bytes := 0;
+      Error := Unsupported;
+
+      if S_Off /= 2 and then S_Off /= 4 and then S_Off /= 8 then
+         return;
+      end if;
+      if not View.Is_Chunked then
+         return;
+      end if;
+      if View.Rank not in 1 .. Max_Dims then
+         return;
+      end if;
+      Elem_Size := View.Datatype.Elem_Size;
+      if Elem_Size not in 1 | 2 | 4 | 8 then
+         return;
+      end if;
+      if View.Data_Size = 0 then
+         return;
+      end if;
+
+      --  Exact-division grid (defense: Locate already checked).
+      for D in 1 .. Max_Dims loop
+         exit when D > View.Rank;
+         if View.Chunk_Dims (D) = 0
+           or else View.Dims (D) = 0
+           or else View.Dims (D) mod View.Chunk_Dims (D) /= 0
+         then
+            return;
+         end if;
+         declare
+            G : constant Unsigned_64 :=
+              View.Dims (D) / View.Chunk_Dims (D);
+         begin
+            if G = 0 or else G > Unsigned_64 (Max_Chunks) then
+               return;
+            end if;
+            if Expected > Unsigned_64 (Max_Chunks) / G then
+               return;
+            end if;
+            Expected := Expected * G;
+         end;
+         if Chunk_E > Unsigned_64'Last / View.Chunk_Dims (D) then
+            return;
+         end if;
+         Chunk_E := Chunk_E * View.Chunk_Dims (D);
+      end loop;
+      if Expected not in 1 .. Unsigned_64 (Max_Chunks) then
+         return;
+      end if;
+      if Chunk_E = 0
+        or else Chunk_E > Unsigned_64'Last / Unsigned_64 (Elem_Size)
+      then
+         return;
+      end if;
+      C_Bytes := Chunk_E * Unsigned_64 (Elem_Size);
+      if C_Bytes = 0
+        or else C_Bytes > Unsigned_64 (Unsigned_32'Last)
+      then
+         return;
+      end if;
+      if C_Bytes > Unsigned_64'Last / Expected then
+         return;
+      end if;
+      if View.Data_Size /= Expected * C_Bytes then
+         return;
+      end if;
+
+      --  Header: TREE, type 1 (chunked), level 0 (single leaf).
+      if Buf (Node_Pos) /= Character'Pos ('T')
+        or else Buf (Node_Pos + 1) /= Character'Pos ('R')
+        or else Buf (Node_Pos + 2) /= Character'Pos ('E')
+        or else Buf (Node_Pos + 3) /= Character'Pos ('E')
+      then
+         return;
+      end if;
+      if Buf (Node_Pos + 4) /= 1 or else Buf (Node_Pos + 5) /= 0 then
+         return;
+      end if;
+      Used := Get_U16_LE (Buf, Node_Pos + 6);
+      if Used not in 1 .. Unsigned_16 (Max_Chunks) then
+         return;
+      end if;
+      if Unsigned_64 (Used) /= Expected then
+         return;
+      end if;
+
+      Key_Size := 8 + (View.Rank + 1) * 8;
+      Entry_Size := Key_Size + S_Off;
+      P := Node_Pos + 24;
+
+      for E in 1 .. Max_Chunks loop
+         pragma Loop_Invariant (P >= Node_Pos);
+         exit when E > Natural (Used);
+         --  Entry must fit (8 KiB prefix covers the max; this
+         --  check discharges every index below for the prover).
+         if P + Buffer_Index (Entry_Size) + 3 > Buf'Last then
+            Error := Truncated;
+            return;
+         end if;
+         C_Size := Get_U32_LE (Buf, P);
+         if Unsigned_64 (C_Size) /= C_Bytes then
+            return;
+         end if;
+         F_Mask := Get_U32_LE (Buf, P + 4);
+         if F_Mask /= 0 then
+            return;
+         end if;
+         for D in 0 .. 8 loop
+            exit when D > View.Rank;
+            declare
+               Q   : constant Buffer_Index :=
+                 P + Buffer_Index (8 + D * 8);
+               Off : constant Unsigned_64 := Get_U64_LE (Buf, Q);
+            begin
+               if D < View.Rank then
+                  if Off >= View.Dims (D + 1)
+                    or else Off mod View.Chunk_Dims (D + 1) /= 0
+                  then
+                     return;
+                  end if;
+                  Origin (D + 1) := Off;
+               else
+                  if Off /= 0 then
+                     return;
+                  end if;
+               end if;
+            end;
+         end loop;
+         for D in View.Rank + 1 .. Max_Dims loop
+            Origin (D) := 0;
+         end loop;
+         --  Sorted strictly increasing (B-tree order, no duplicates).
+         if Have_Prev then
+            declare
+               Greater : Boolean := False;
+               Less    : Boolean := False;
+            begin
+               for D in 1 .. Max_Dims loop
+                  exit when D > View.Rank;
+                  if Origin (D) > Prev (D) then
+                     Greater := True;
+                     exit;
+                  elsif Origin (D) < Prev (D) then
+                     Less := True;
+                     exit;
+                  end if;
+               end loop;
+               if Less or else not Greater then
+                  return;
+               end if;
+            end;
+         end if;
+         Child := Get_Offset_LE (Buf, P + Buffer_Index (Key_Size), S_Off);
+         if S_Off = 8 then
+            Undefined := Unsigned_64'Last;
+         elsif S_Off = 4 then
+            Undefined := 16#FFFF_FFFF#;
+         else
+            Undefined := 16#FFFF#;
+         end if;
+         if Child = Undefined then
+            return;
+         end if;
+         if C_Bytes > Unsigned_64'Last - Child then
+            Error := Bad_Offset;
+            return;
+         end if;
+         --  No overlapping chunk storage (corrupt maps refuse).
+         for J in 1 .. Max_Chunks loop
+            exit when J >= E;
+            declare
+               A : constant Unsigned_64 := Plan.Entries (J).Addr;
+            begin
+               if not (Child + C_Bytes <= A or else A + C_Bytes <= Child)
+               then
+                  return;
+               end if;
+            end;
+         end loop;
+         Plan.Entries (E) := (Origin => Origin, Addr => Child);
+         Prev := Origin;
+         Have_Prev := True;
+         P := P + Buffer_Index (Entry_Size);
+      end loop;
+
+      --  Terminator key must have size 0 (proves single node).
+      if P + 3 > Buf'Last then
+         Error := Truncated;
+         return;
+      end if;
+      if Get_U32_LE (Buf, P) /= 0 then
+         return;
+      end if;
+
+      Plan.Count := Natural (Used);
+      Plan.Chunk_Bytes := C_Bytes;
+      Error := None;
+   end Parse_Chunk_Node;
 
    procedure Next_Segment
      (Cur     : in out Read_Cursor;

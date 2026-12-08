@@ -4,10 +4,11 @@
 --  Dataset locator: walks a version-1 object header chunk, extracts
 --  the dataspace (dimensions), datatype (class/size/order) and
 --  data-layout messages, and plans the streaming reads that fetch the
---  raw elements. Contiguous layouts resolve directly; single-chunk
---  unfiltered chunked layouts (v3, B-tree v1) resolve via
---  Parse_Single_Chunk_Node. Multi-chunk, compact and filtered layouts
---  report Unsupported (see SPECIFICATION).
+--  raw elements. Contiguous layouts resolve directly; unfiltered
+--  chunked v3 layouts (B-tree v1, single leaf node, exact division,
+--  at most Max_Chunks chunks) resolve via Parse_Chunk_Node (single
+--  chunks also via Parse_Single_Chunk_Node). Partial-edge, compact
+--  and filtered layouts report Unsupported (see SPECIFICATION).
 
 pragma SPARK_Mode (On);
 
@@ -21,6 +22,24 @@ package Hd5_Spot.Dataset is
       Class_Code : Unsigned_8;
       Elem_Size  : Positive;
       Big_Endian : Boolean;
+   end record;
+
+   Max_Chunks : constant Positive := 64;
+   --  v0.6.1 bound: one leaf B-tree node holds at most this many
+   --  unfiltered chunks. Larger chunk counts report Unsupported.
+
+   type Chunk_Entry is record
+      Origin : Dim_Array;
+      Addr   : File_Offset;
+   end record;
+
+   type Chunk_Array is
+     array (Positive range 1 .. Max_Chunks) of Chunk_Entry;
+
+   type Chunk_Plan is record
+      Count       : Natural;
+      Entries     : Chunk_Array;
+      Chunk_Bytes : Unsigned_64;
    end record;
 
    type Dataset_View is record
@@ -46,8 +65,9 @@ package Hd5_Spot.Dataset is
    --  Hdr_Pos points at the header version byte (16-byte prefix:
    --  version, reserved, count, refcount, size, reserved). Contiguous
    --  layouts of LE integer/float datasets resolve directly; chunked v3
-   --  layouts with chunk dims equal to the dataset dims set Is_Chunked
-   --  with Chunk_Btree/Chunk_Dims for a later B-tree read (Data_Offset
+   --  layouts with chunk dims dividing the dataset dims exactly (at
+   --  most Max_Chunks chunks) set Is_Chunked with
+   --  Chunk_Btree/Chunk_Dims for a later B-tree read (Data_Offset
    --  stays 0 until Resolve). Anything else yields Unsupported (never
    --  a raise, never a misread). Filter pipeline messages force
    --  Unsupported.
@@ -89,6 +109,32 @@ package Hd5_Spot.Dataset is
        and then Rank in 1 .. Max_Dims
        and then Node_Pos >= Buf'First
        and then Node_Pos + 191 <= Buf'Last
+       and then Buf'Last <= Buffer_Index'Last - 16_384;
+
+   --  Parse one version-1 chunk B-tree leaf node (type 1, level 0)
+   --  held in Buf at Node_Pos into a validated chunk map. Accepts 1
+   --  .. Max_Chunks entries with filter mask zero, origins aligned to
+   --  the chunk grid and inside the dataset dims (last offset zero),
+   --  equal chunk byte sizes matching Chunk_Bytes, defined non-
+   --  overlapping children in sorted order, and a zero-sized
+   --  terminator key. View must have Is_Chunked set by Locate.
+   --  Deeper trees, partial edges, filtered or sparse chunks yield
+   --  Unsupported (never a misread). Buf must hold an 8 KiB node
+   --  prefix (Groups reads that much); the parser runtime-checks
+   --  that the Used entries fit.
+   procedure Parse_Chunk_Node
+     (Buf      : Byte_Buffer;
+      Node_Pos : Buffer_Index;
+      S_Off    : Natural;
+      View     : Dataset_View;
+      Plan     : out Chunk_Plan;
+      Error    : out Error_Kind)
+   with
+     Pre => S_Off in 2 | 4 | 8
+       and then View.Is_Chunked
+       and then View.Rank in 1 .. Max_Dims
+       and then Node_Pos >= Buf'First
+       and then Node_Pos + 8_191 <= Buf'Last
        and then Buf'Last <= Buffer_Index'Last - 16_384;
 
    --  Streaming plan: split [Offset, Offset + Size) into caller-sized

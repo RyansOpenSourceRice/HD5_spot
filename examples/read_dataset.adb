@@ -3,7 +3,8 @@
 --
 --  read_dataset: stream a dataset's raw elements to stdout.
 --  Usage: read_dataset <file> </dataset-path> > out.bin
---  Contiguous and single-chunk little-endian integer/float datasets.
+--  Contiguous and chunked (single-leaf, exact-division, unfiltered)
+--  little-endian integer/float datasets.
 
 with Ada.Command_Line; use Ada.Command_Line;
 with Ada.Text_IO; use Ada.Text_IO;
@@ -82,17 +83,166 @@ begin
    end if;
    if View.Is_Chunked then
       declare
-         Chunk_Addr : File_Offset;
+         Plan : Dataset.Chunk_Plan;
       begin
-         Hd5_Spot.Groups.Resolve_Single_Chunk
-           (H, View, Super.Size_Of_Offsets, Chunk_Addr, Error);
+         Hd5_Spot.Groups.Resolve_Chunk_List
+           (H, View, Super.Size_Of_Offsets, Plan, Error);
          if Error /= None then
             Put_Line (Standard_Error, "dataset: " & Error'Image);
             Hd5_Spot.Stream_File.Close (H);
             Set_Exit_Status (Failure);
             return;
          end if;
-         View.Data_Offset := Chunk_Addr;
+         if Plan.Count = 1 then
+            View.Data_Offset := Plan.Entries (1).Addr;
+         else
+            --  Multi-chunk scatter (generic rank, exact division).
+            --  Row-wise: each logical last-dim line gathers G_Last
+            --  segments from the chunk grid. Bounded memory (one
+            --  segment), streaming I/O, never a misread (order and
+            --  coverage validated against the B-tree map).
+            declare
+               R      : constant Natural := View.Rank;
+               E_Size : constant Unsigned_64 :=
+                 Unsigned_64 (View.Datatype.Elem_Size);
+               G      : array (1 .. 8) of Natural := [others => 1];
+               Stride : array (1 .. 8) of Natural := [others => 1];
+               Outer  : Unsigned_64;
+               Coord  : array (1 .. 8) of Unsigned_64 := [others => 0];
+               Seg    : Byte_Buffer (1 .. Buffer_Index (Max_Read_Chunk));
+               S_Err  : Error_Kind := None;
+            begin
+               for D in 1 .. 8 loop
+                  exit when D > R;
+                  G (D) := Natural (View.Dims (D) / View.Chunk_Dims (D));
+               end loop;
+               Stride (R) := 1;
+               for D in reverse 1 .. 8 loop
+                  if D < R then
+                     Stride (D) := Stride (D + 1) * G (D + 1);
+                  end if;
+               end loop;
+               Outer := View.Total_Elems / View.Dims (R);
+               Out_S :=
+                 Ada.Text_IO.Text_Streams.Stream (Standard_Output);
+               for O in Unsigned_64 range 0 .. Outer - 1 loop
+                  --  Within-chunk offset for this outer position.
+                  declare
+                     Within_Lin : Unsigned_64 := 0;
+                     Gout       : array (1 .. 8) of Natural :=
+                       [others => 0];
+                  begin
+                     if R > 1 then
+                        for D in 1 .. 8 loop
+                           exit when D >= R;
+                           Gout (D) :=
+                             Natural (Coord (D) / View.Chunk_Dims (D));
+                           Within_Lin :=
+                             Within_Lin *
+                               View.Chunk_Dims (D) +
+                               (Coord (D) mod View.Chunk_Dims (D));
+                        end loop;
+                     end if;
+                     for K in 1 .. 64 loop
+                        exit when K > G (R);
+                        declare
+                           Idx : Natural := K;
+                           Base : Unsigned_64;
+                           Need : Unsigned_64;
+                           Got  : Natural;
+                        begin
+                           if R > 1 then
+                              Idx := 1;
+                              for D in 1 .. 8 loop
+                                 exit when D >= R;
+                                 Idx := Idx +
+                                   Gout (D) * Stride (D);
+                              end loop;
+                              Idx := Idx + (K - 1);
+                           end if;
+                           --  Order defense: map must match grid.
+                           for D in 1 .. 8 loop
+                              exit when D > R;
+                              declare
+                                 Want : Unsigned_64;
+                              begin
+                                 if D < R then
+                                    Want :=
+                                      Unsigned_64 (Gout (D)) *
+                                      View.Chunk_Dims (D);
+                                 elsif D = R then
+                                    Want :=
+                                      Unsigned_64 (K - 1) *
+                                      View.Chunk_Dims (D);
+                                 else
+                                    Want := 0;
+                                 end if;
+                                 if Plan.Entries (Idx).Origin (D) /=
+                                   Want
+                                 then
+                                    Put_Line (Standard_Error,
+                                      "dataset: UNSUPPORTED");
+                                    Hd5_Spot.Stream_File.Close (H);
+                                    Set_Exit_Status (Failure);
+                                    return;
+                                 end if;
+                              end;
+                           end loop;
+                           Base :=
+                             Plan.Entries (Idx).Addr +
+                             Within_Lin *
+                               View.Chunk_Dims (R) *
+                               E_Size;
+                           Need := View.Chunk_Dims (R) * E_Size;
+                           while Need > 0 loop
+                              if Need > Unsigned_64 (Max_Read_Chunk)
+                              then
+                                 Got := Max_Read_Chunk;
+                              else
+                                 Got := Natural (Need);
+                              end if;
+                              Hd5_Spot.Stream_File.Read_At
+                                (H, Base,
+                                 Seg (1 .. Buffer_Index (Got)),
+                                 S_Err);
+                              exit when S_Err /= None;
+                              for I in 1 .. Got loop
+                                 Unsigned_8'Write
+                                   (Out_S,
+                                    Seg (Buffer_Index (I)));
+                              end loop;
+                              Base := Base + Unsigned_64 (Got);
+                              Need := Need - Unsigned_64 (Got);
+                           end loop;
+                           exit when S_Err /= None;
+                        end;
+                     end loop;
+                     exit when S_Err /= None;
+                     if S_Err /= None then
+                        Put_Line (Standard_Error, "stream failed");
+                        Hd5_Spot.Stream_File.Close (H);
+                        Set_Exit_Status (Failure);
+                        return;
+                     end if;
+                     --  Odometer over outer dims 1 .. R-1.
+                     if R > 1 then
+                        for D in reverse 1 .. 8 loop
+                           if D < R then
+                              if Coord (D) + 1 < View.Dims (D) then
+                                 Coord (D) := Coord (D) + 1;
+                                 exit;
+                              else
+                                 Coord (D) := 0;
+                              end if;
+                           end if;
+                        end loop;
+                     end if;
+                  end;
+               end loop;
+               Hd5_Spot.Stream_File.Close (H);
+               return;
+            end;
+         end if;
       end;
    end if;
    Out_S := Ada.Text_IO.Text_Streams.Stream (Standard_Output);
