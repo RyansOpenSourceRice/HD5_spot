@@ -11,6 +11,7 @@ with Hd5_Spot.Stream_File;
 with Hd5_Spot.Superblock; use Hd5_Spot.Superblock;
 with Hd5_Spot.Symbol; use Hd5_Spot.Symbol;
 with Hd5_Spot.Writer; use Hd5_Spot.Writer;
+with System;
 
 package body Writer_Cases is
 
@@ -283,6 +284,252 @@ package body Writer_Cases is
       Assert (Got = Data, "bytes round trip");
    end Test_Round_Trip_File;
 
+   procedure Test_Plan_Multi (T : in out Case_T) is
+      pragma Unreferenced (T);
+      use Hd5_Spot.Writer;
+      G : Group_In_Array;
+      D : Dataset_In_Array;
+      L : Multi_Layout;
+      Error : Error_Kind;
+      procedure Set_Path (T : out Path_Bytes; S : String) is
+      begin
+         T := [others => 0];
+         for I in 1 .. S'Length loop
+            T (I) := Unsigned_8 (Character'Pos (S (S'First + I - 1)));
+         end loop;
+      end Set_Path;
+   begin
+      for I in G'Range loop
+         G (I) := (Len => 0, Text => [others => 0]);
+      end loop;
+      for I in D'Range loop
+         D (I) :=
+           (Path_Len => 0, Path => [others => 0], Rank => 0,
+            Dims => [others => 0], D_Class => 0, D_Flags => 0,
+            D_Size => 0, Data_Len => 0);
+      end loop;
+      G (1) := (Len => 3, Text => [others => 0]);
+      Set_Path (G (1).Text, "grp");
+      G (2) := (Len => 7, Text => [others => 0]);
+      Set_Path (G (2).Text, "grp/sub");
+      D (1).Path_Len := 8;
+      Set_Path (D (1).Path, "dset_i32");
+      D (1).Rank := 2;
+      D (1).Dims (1) := 4;
+      D (1).Dims (2) := 6;
+      D (1).D_Class := Class_Fixed_Point;
+      D (1).D_Flags := Order_Signed_LE;
+      D (1).D_Size := 4;
+      D (1).Data_Len := 96;
+      D (2).Path_Len := 9;
+      Set_Path (D (2).Path, "grp/gdata");
+      D (2).Rank := 2;
+      D (2).Dims (1) := 4;
+      D (2).Dims (2) := 6;
+      D (2).D_Class := Class_Fixed_Point;
+      D (2).D_Flags := Order_Signed_LE;
+      D (2).D_Size := 4;
+      D (2).Data_Len := 96;
+      D (3).Path_Len := 13;
+      Set_Path (D (3).Path, "grp/sub/fdata");
+      D (3).Rank := 1;
+      D (3).Dims (1) := 8;
+      D (3).D_Class := Class_Floating;
+      D (3).D_Flags := Order_Float_LE;
+      D (3).D_Size := 8;
+      D (3).Data_Len := 64;
+      Plan_Multi_File (2, G, 3, D, L, Error);
+      Assert (Error = None, "multi plan ok, got " & Error'Image);
+      Assert (L.N_Groups = 3, "root + 2 groups");
+      Assert (L.N_Datasets = 3, "3 datasets");
+      Assert (L.Meta_End <= File_Offset (Max_Write_Meta),
+        "meta bounded");
+      Assert (L.Eof_At = L.Meta_End + 256, "eof after values");
+      Assert (L.Groups (1).N_Links = 2, "root 2 links");
+      Assert (L.Groups (2).N_Links = 2, "grp 2 links");
+      Assert (L.Groups (3).N_Links = 1, "sub 1 link");
+      Assert (L.Groups (2).Links (2).Is_Group, "sub link is group");
+      Assert (not L.Groups (2).Links (1).Is_Group,
+        "gdata link is dataset");
+      Assert (L.Groups (2).Links (2).Child_Btree /= 0,
+        "group cache btree set");
+   end Test_Plan_Multi;
+
+   procedure Test_Multi_Encoders (T : in out Case_T) is
+      pragma Unreferenced (T);
+      use Hd5_Spot.Writer;
+      Links : Child_Array;
+      Buf : Byte_Buffer (1 .. 4096) := [others => 0];
+      Last : Natural := 0;
+      Error : Error_Kind;
+      N1 : Path_Bytes := [others => 0];
+      N2 : Path_Bytes := [others => 0];
+   begin
+      N1 (1) := Unsigned_8 (Character'Pos ('b'));
+      N2 (1) := Unsigned_8 (Character'Pos ('a'));
+      Links (1) :=
+        (Name_Len => 1, Name => N1, Heap_Off => 8,
+         Child_Addr => 1000, Is_Group => False,
+         Child_Btree => 0, Child_Heap => 0);
+      Links (2) :=
+        (Name_Len => 1, Name => N2, Heap_Off => 16,
+         Child_Addr => 2000, Is_Group => False,
+         Child_Btree => 0, Child_Heap => 0);
+      for I in 3 .. Snod_Links loop
+         Links (I) :=
+           (Name_Len => 0, Name => [others => 0], Heap_Off => 0,
+            Child_Addr => 0, Is_Group => False, Child_Btree => 0,
+            Child_Heap => 0);
+      end loop;
+      --  Planner sorts children by name; encoder writes given order.
+      Encode_Snod_N (Buf, Last, Links, 2, Error);
+      Assert (Error = None, "snod_n ok");
+      Assert (Buf (1) = 16#53#, "SNOD magic");
+      Assert (Get_U16_LE (Buf, 7) = 2, "2 entries used");
+      declare
+         H_Start : constant Natural := Last + 1;
+      begin
+         Encode_Heap_Multi (Buf, Last, Links, 2, 5000, 40, Error);
+         Assert (Error = None, "heap_multi ok, got " & Error'Image);
+         Assert (Buf (Buffer_Index (H_Start)) = 16#48#,
+           "HEAP magic at second block");
+      end;
+   end Test_Multi_Encoders;
+
+   procedure Test_Multi_Refusals (T : in out Case_T) is
+      pragma Unreferenced (T);
+      use Hd5_Spot.Writer;
+      G : Group_In_Array;
+      D : Dataset_In_Array;
+      L : Multi_Layout;
+      Error : Error_Kind;
+      procedure Set_Path (T : out Path_Bytes; S : String) is
+      begin
+         T := [others => 0];
+         for I in 1 .. S'Length loop
+            T (I) := Unsigned_8 (Character'Pos (S (S'First + I - 1)));
+         end loop;
+      end Set_Path;
+   begin
+      for I in G'Range loop
+         G (I) := (Len => 0, Text => [others => 0]);
+      end loop;
+      for I in D'Range loop
+         D (I) :=
+           (Path_Len => 0, Path => [others => 0], Rank => 0,
+            Dims => [others => 0], D_Class => 0, D_Flags => 0,
+            D_Size => 0, Data_Len => 0);
+      end loop;
+      --  Duplicate dataset paths are malformed.
+      D (1).Path_Len := 1;
+      Set_Path (D (1).Path, "a");
+      D (1).Rank := 1;
+      D (1).Dims (1) := 1;
+      D (1).D_Class := Class_Fixed_Point;
+      D (1).D_Flags := Order_Signed_LE;
+      D (1).D_Size := 1;
+      D (1).Data_Len := 1;
+      D (2) := D (1);
+      Plan_Multi_File (0, G, 2, D, L, Error);
+      Assert (Error = Bad_Layout, "dup paths malformed");
+      --  Empty explicit group with no children is Unsupported.
+      G (1).Len := 3;
+      Set_Path (G (1).Text, "lonely");
+      D (2).Path_Len := 1;
+      Set_Path (D (2).Path, "b");
+      Plan_Multi_File (1, G, 2, D, L, Error);
+      Assert (Error = Unsupported, "empty group deferred");
+      --  Nine datasets in root exceed the 8-link SNOD child.
+      for I in 1 .. 8 loop
+         D (I).Path_Len := 2;
+         D (I).Path (1) := Unsigned_8 (Character'Pos ('d'));
+         D (I).Path (2) := Unsigned_8 (48 + I);
+         D (I).Rank := 1;
+         D (I).Dims (1) := 1;
+         D (I).D_Class := Class_Fixed_Point;
+         D (I).D_Flags := Order_Signed_LE;
+         D (I).D_Size := 1;
+         D (I).Data_Len := 1;
+      end loop;
+      Plan_Multi_File (0, G, 8, D, L, Error);
+      Assert (Error = None, "8 links fit, got " & Error'Image);
+   end Test_Multi_Refusals;
+
+   procedure Test_Multi_Round_Trip (T : in out Case_T) is
+      pragma Unreferenced (T);
+      use Hd5_Spot.Groups;
+      G : Group_Name_Array;
+      Specs : Dataset_Spec_Array;
+      D1 : Byte_Buffer (1 .. 96) := [others => 0];
+      D2 : Byte_Buffer (1 .. 64) := [others => 0];
+      H : Hd5_Spot.Stream_File.Handle;
+      Head : Byte_Buffer (1 .. 512) := [others => 0];
+      Super : Superblock_View;
+      Addr : File_Offset;
+      Hdr : Byte_Buffer (1 .. 4096);
+      Hdr_Total : Natural;
+      View : Dataset_View;
+      Got : Byte_Buffer (1 .. 96) := [others => 0];
+      Error : Error_Kind;
+   begin
+      for I in G'Range loop
+         G (I) := (Len => 0, Text => [others => ' ']);
+      end loop;
+      G (1) := (Len => 3, Text => ['g', 'r', 'p', others => ' ']);
+      for I in Specs'Range loop
+         Specs (I) :=
+           (Path_Len => 0, Path => [others => ' '], Rank => 0,
+            Dims => [others => 0], D_Class => 0, D_Flags => 0,
+            D_Size => 0, Data_Addr => System.Null_Address,
+            Data_Len => 0);
+      end loop;
+      for I in 1 .. 24 loop
+         D1 (Buffer_Index ((I - 1) * 4 + 1)) := Unsigned_8 (I);
+      end loop;
+      for I in 1 .. 8 loop
+         D2 (Buffer_Index ((I - 1) * 8 + 1)) := Unsigned_8 (I);
+      end loop;
+      Specs (1) :=
+        (Path_Len => 8, Path => ['d', 's', 'e', 't', '_', 'i', '3',
+          '2', others => ' '],
+         Rank => 2, Dims => [4, 6, others => 0],
+         D_Class => Class_Fixed_Point, D_Flags => 16#08#,
+         D_Size => 4, Data_Addr => D1'Address, Data_Len => 96);
+      Specs (2) :=
+        (Path_Len => 13,
+         Path => ['g', 'r', 'p', '/', 's', 'u', 'b', '/', 'f', 'd',
+           'a', 't', 'a', others => ' '],
+         Rank => 1, Dims => [8, others => 0],
+         D_Class => Class_Fixed_Point, D_Flags => 16#08#,
+         D_Size => 8, Data_Addr => D2'Address, Data_Len => 64);
+      Create_Multi_File ("test_multi_tmp.h5", 1, G, 2, Specs, Error);
+      Assert (Error = None, "multi write ok, got " & Error'Image);
+      Hd5_Spot.Stream_File.Open_Read ("test_multi_tmp.h5", H, Error);
+      Assert (Error = None, "reopen ok");
+      Hd5_Spot.Stream_File.Read_At (H, 0, Head, Error);
+      Assert (Error = None, "head ok");
+      Parse (Head, Head'First, Super, Error);
+      Assert (Error = None and then Super.Version = 2, "v2 root");
+      Hd5_Spot.Groups.Resolve_Path
+        (H, Super.Root_Header_Address, Super.Size_Of_Offsets,
+         Super.Size_Of_Lengths, "/grp/sub/fdata", Addr, Error);
+      Assert (Error = None, "nested resolve ok, got " & Error'Image);
+      Hd5_Spot.Groups.Read_Header
+        (H, Addr, Super.Size_Of_Offsets, Super.Size_Of_Lengths,
+         Hdr, Hdr_Total, Error);
+      Assert (Error = None, "nested header ok");
+      Locate (Hdr (1 .. Hdr_Total), Hdr'First,
+        Super.Size_Of_Offsets, Super.Size_Of_Lengths, View, Error);
+      Assert (Error = None, "nested locate ok, got " & Error'Image);
+      Assert (View.Data_Size = 64, "nested size");
+      Hd5_Spot.Stream_File.Read_At
+        (H, View.Data_Offset, Got (1 .. 64), Error);
+      Assert (Error = None, "nested value ok");
+      Assert (Got (1 .. 64) = D2, "nested bytes round trip");
+      Hd5_Spot.Stream_File.Close (H);
+   end Test_Multi_Round_Trip;
+
+
    Jenkins_Case : aliased Runner.Test_Case;
    Sb_Case      : aliased Runner.Test_Case;
    Plan_Case    : aliased Runner.Test_Case;
@@ -292,6 +539,10 @@ package body Writer_Cases is
    Dset_Case    : aliased Runner.Test_Case;
    Rej_Case     : aliased Runner.Test_Case;
    Rt_Case      : aliased Runner.Test_Case;
+   PlanM_Case   : aliased Runner.Test_Case;
+   EncM_Case    : aliased Runner.Test_Case;
+   RejM_Case    : aliased Runner.Test_Case;
+   RtM_Case     : aliased Runner.Test_Case;
 
    function Suite return Access_Test_Suite is
       S : constant Access_Test_Suite := New_Suite;
@@ -310,6 +561,14 @@ package body Writer_Cases is
       Runner.Create (Rej_Case, "refusals", Test_Refusals'Access);
       Runner.Create (Rt_Case, "round trip file",
         Test_Round_Trip_File'Access);
+      Runner.Create (PlanM_Case, "plan multi",
+        Test_Plan_Multi'Access);
+      Runner.Create (EncM_Case, "multi encoders",
+        Test_Multi_Encoders'Access);
+      Runner.Create (RejM_Case, "multi refusals",
+        Test_Multi_Refusals'Access);
+      Runner.Create (RtM_Case, "multi round trip",
+        Test_Multi_Round_Trip'Access);
       S.Add_Test (Jenkins_Case'Access);
       S.Add_Test (Sb_Case'Access);
       S.Add_Test (Plan_Case'Access);
@@ -319,6 +578,10 @@ package body Writer_Cases is
       S.Add_Test (Dset_Case'Access);
       S.Add_Test (Rej_Case'Access);
       S.Add_Test (Rt_Case'Access);
+      S.Add_Test (PlanM_Case'Access);
+      S.Add_Test (EncM_Case'Access);
+      S.Add_Test (RejM_Case'Access);
+      S.Add_Test (RtM_Case'Access);
       return S;
    end Suite;
 

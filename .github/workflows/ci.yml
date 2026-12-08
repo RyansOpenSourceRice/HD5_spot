@@ -61,7 +61,7 @@ jobs:
           alr -n build
           alr exec -- gprbuild -P examples/examples.gpr
 
-      - name: AUnit suites (49 routines)
+      - name: AUnit suites (53 routines)
         run: alr -n test
 
       - name: E2E oracle (needs hdf5-tools + h5py)
@@ -81,3 +81,27 @@ jobs:
           name: test-binaries
           path: bin/
           if-no-files-found: ignore
+
+  compat:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install Alire
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sL -o /tmp/alire.zip https://github.com/alire-project/alire/releases/download/v2.1.1/alr-2.1.1-bin-x86_64-linux.zip
+          rm -rf /tmp/alire-dist && mkdir -p /tmp/alire-dist
+          unzip -o -q /tmp/alire.zip -d /tmp/alire-dist
+          install -m 0755 /tmp/alire-dist/bin/alr "$HOME/.local/bin/alr"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/alr" --version
+
+      - name: Differential compat vs reference HDF5 stack
+        run: |
+          sudo apt-get update -y -q
+          sudo apt-get install -y -q hdf5-tools python3-pip zlib1g-dev
+          pip3 install --break-system-packages -q "h5py==3.16.0"
+          alr exec -- ./tests/compat.sh

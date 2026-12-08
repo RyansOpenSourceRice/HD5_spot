@@ -2,7 +2,7 @@
 # Copyright 2026 Ryan
 # SPDX-License-Identifier: Apache-2.0
 #
-# End-to-end oracle for hd5_spot v0.6.2: build fixtures with h5import
+# End-to-end oracle for hd5_spot v0.7.0: build fixtures with h5import
 # and h5py, then check list_group / read_dataset / list_attrs /
 # read_attr against h5ls / h5dump.
 # Needs: h5import h5dump h5ls alr gprbuild gcc-able toolchain,
@@ -247,6 +247,52 @@ if command -v python3 >/dev/null 2>&1; then
     ok "ada write round trip matches"
   else
     no "ada write round trip matches"
+  fi
+  "$BIN/write_multi" "$TMP/mw_ada.h5" || {
+    no "write_multi runs"
+  }
+  if "$BIN/e2e_c_write_multi" "$TMP/mw_c.h5"; then
+    ok "c multi write runs"
+  else
+    no "c multi write runs"
+  fi
+  if cmp -s "$TMP/mw_ada.h5" "$TMP/mw_c.h5"; then
+    ok "ada/c multi files identical"
+  else
+    no "ada/c multi files identical"
+  fi
+  if [ "$("$BIN/list_group" "$TMP/mw_ada.h5" /)" = "dset_i32
+grp" ] &&
+     [ "$("$BIN/list_group" "$TMP/mw_ada.h5" /grp)" = "gdata
+sub" ] &&
+     [ "$("$BIN/list_group" "$TMP/mw_ada.h5" /grp/sub)" = "fdata" ]; then
+    ok "multi file lists"
+  else
+    no "multi file lists"
+  fi
+  if h5ls -r "$TMP/mw_ada.h5" | grep -q "/grp/sub/fdata" &&
+     h5ls -r "$TMP/mw_ada.h5" | grep -q "/grp/gdata" &&
+     h5ls -r "$TMP/mw_ada.h5" | grep -q "/dset_i32"; then
+    ok "h5ls reads multi file"
+  else
+    no "h5ls reads multi file"
+  fi
+  for D in /dset_i32 /grp/gdata /grp/sub/fdata; do
+    "$BIN/read_dataset" "$TMP/mw_ada.h5" "$D" > "$TMP/got_mw.bin" || {
+      no "read back multi $D runs"
+    }
+    h5dump -d "$D" -o "$TMP/exp_mw.bin" -b "$TMP/mw_ada.h5" >/dev/null 2>&1
+    if cmp -s "$TMP/got_mw.bin" "$TMP/exp_mw.bin"; then
+      ok "multi $D matches h5dump"
+    else
+      no "multi $D matches h5dump"
+    fi
+  done
+  E2E_TMP="$TMP" python3 -c "import h5py; f=h5py.File(\"$TMP/mw_ada.h5\",'r'); assert list(f['dset_i32'][:].flatten()[:6])==[1,2,3,4,5,6]; assert list(f['grp']['gdata'][:].flatten()[:6])==[25,26,27,28,29,30]; assert list(f['grp']['sub']['fdata'][:])==[0.5,1.0,1.5,2.0,2.5,3.0,3.5,4.0]"
+  if [ $? -eq 0 ]; then
+    ok "h5py reads multi file"
+  else
+    no "h5py reads multi file"
   fi
 else
   echo "skip: python3 absent, write oracle skipped"

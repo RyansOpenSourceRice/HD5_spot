@@ -5,6 +5,30 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-09
+
+### Added
+
+- Multi-dataset nested-group writes: `Writer.Plan_Multi_File`
+  (group table with implicit parents, name-sorted children, heap
+  segments, per-dataset headers, back-to-back values) plus
+  `Encode_Snod_N` (cache type 1 for subgroup links) and
+  `Encode_Heap_Multi`; `Groups.Create_Multi_File` streams each
+  value from its caller address (1 MiB cap retained, 16 KiB
+  metadata cap). HDF5 H5Fcreate/H5Gcreate/H5Dcreate file-level
+  equivalent, single-shot; h5py auto-create-intermediate-groups
+  norm; empty groups and over-cap links stay Unsupported.
+- C API `hd5_write_multi_file` with `struct hd5_dataset_spec`
+  (groups array plus dataset specs, no new error codes); Ada/C
+  producers share the planner and are byte-identical.
+- Fix: float datatype messages now carry precision - 1 in bytes
+  2-3 (latent v0.5.0 bug: h5py rejected our float files).
+- Examples `write_multi`, C test `e2e_c_write_multi`, differential
+  compat oracle `tests/compat.sh` (20/20) with a CI `compat` job
+  comparing Ada/C/h5py producers across our/h5dump/h5py readers.
+- AUnit `Writer` suite (13 routines, 53 total); E2E multi-file
+  round trips plus h5ls/h5py cross-reads (37/37).
+
 ## [0.6.2] - 2026-12-09
 
 ### Added

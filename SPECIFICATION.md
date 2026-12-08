@@ -1,4 +1,4 @@
-# SPECIFICATION — hd5_spot v0.6.2
+# SPECIFICATION — hd5_spot v0.7.0
 
 Authoritative behavioral contract. `DESIGN.md` explains why; this file says what.
 `ROADMAP.md` records what is planned. Change the behavior → update this file
@@ -6,7 +6,7 @@ and `CHANGELOG.md` in the same change.
 
 ## 1. Scope
 
-Single-dataset write subset with filtered chunked reads, read-only otherwise. Root package
+Multi-dataset nested-group write subset with filtered chunked reads. Root package
 `Hd5_Spot`, crate/GPR `hd5_spot`.
 
 - Superblock versions 0 (root via the symbol-table entry's header
@@ -45,8 +45,9 @@ Single-dataset write subset with filtered chunked reads, read-only otherwise. Ro
   caller-owned chunks.
 - C API: `hd5_open`, `hd5_close`, `hd5_read_at`, `hd5_superblock`,
   `hd5_last_error`, `hd5_list_names`, `hd5_list_attrs`,
-  `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`
-  (no new error codes; see rule 15).
+  `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`,
+  `hd5_write_multi_file`
+  (no new error codes; see rules 15/15a).
 - Writing: one contiguous little-endian integer/float dataset per
   file, at a single root-level link (no slashes). Files carry a
   version-2 superblock (offsets/lengths 8, Jenkins lookup3
@@ -56,13 +57,15 @@ Single-dataset write subset with filtered chunked reads, read-only otherwise. Ro
   v3). The value streams from the caller buffer in chunks; values
   above 1 MiB report `HD5_NO_SPACE`. Existing files are truncated;
   partial files may remain after `Io_Error`.
-- Out of scope in v0.6.2: multi-dataset and nested-group writes,
-  non-scalar attributes (arrays), string/enum/compound/variable-length
-  attribute data, dense/fractal-heap attribute storage, object header
-  v2, big-endian data, partial-edge/over-cap-chunk/compact/filtered datasets, symbolic
-  links (whole-group Unsupported on encounter), B-tree descent beyond
-  Max_Tree_Depth levels or Max_Tree_Nodes nodes, groups above
-  Max_Links entries, objects above Max_Attrs attributes, names above
+- Out of scope in v0.7.0: non-scalar attributes (arrays),
+  string/enum/compound/variable-length attribute data,
+  dense/fractal-heap attribute storage, object header v2,
+  big-endian data, partial-edge/over-cap-chunk/compact/virtual and
+  other-filtered datasets, empty groups, over-cap group links and
+  write metadata above 16 KiB, symbolic links (whole-group
+  Unsupported on encounter), B-tree descent beyond Max_Tree_Depth
+  levels or Max_Tree_Nodes nodes, groups above Max_Links entries,
+  objects above Max_Attrs attributes, names above
   Max_Name_Len/Max_Attr_Name bytes, attribute messages above 1024
   bytes, dataset messages above 120 bytes, headers above 4 KiB (all
   Unsupported, never a misread).
@@ -167,7 +170,8 @@ Single-dataset write subset with filtered chunked reads, read-only otherwise. Ro
     `HD5_NO_SPACE`), and short listing buffers report `HD5_NO_SPACE`
     with the total still in `*count`.
 15. The writer (`Hd5_Spot.Writer`) encodes version-2 superblocks,
-    one-link group structures, and contiguous dataset headers; every
+    single-file one-link group structures, and contiguous dataset
+    headers; every
     byte pattern mirrors third-party files field by field. Unsigned
     data uses the fixed-point layout with a clear order byte, so the
     value bytes are exact and only the display class is signed.
@@ -175,6 +179,21 @@ Single-dataset write subset with filtered chunked reads, read-only otherwise. Ro
     sizes, product, exact length) and reports `Bad_Layout` for
     malformed input, `Unsupported` for valid-but-unemittable kinds,
     `No_Space` for values above 1 MiB.
+15a. Multi-file writes (`Writer.Plan_Multi_File`,
+   `Groups.Create_Multi_File`, `hd5_write_multi_file`) generalize
+   rule 15: root plus explicit/implicit groups (total including root
+   at most `Max_Write_Groups` = 8) and contiguous datasets (at most
+   `Max_Write_Datasets` = 8). Group paths exclude root; dataset
+   parents auto-create intermediate groups (h5py norm). Each group
+   holds at most `Snod_Links` = 8 links (single SNOD child, the K=4
+   leaf default); its B-tree key is the heap offset of the last
+   link and subgroup SNOD entries carry cache type 1 with the child
+   B-tree/heap addresses (dataset links stay cache type 0). Heap
+   segments pack NUL-terminated names with one trailing free block.
+   Float datatype messages carry precision - 1 in bytes 2-3 (31/63).
+   Each value is at most `Max_Read_Chunk` (1 MiB, `HD5_NO_SPACE`
+   above) and metadata at most `Max_Write_Meta` (16384,
+   Unsupported above).
 16. The C boundary never propagates an Ada exception. Every wrapper
     catches all exceptions and returns a code; `hd5_last_error` text is
     valid until the next call on the calling thread's sequence. C
@@ -192,13 +211,16 @@ Single-dataset write subset with filtered chunked reads, read-only otherwise. Ro
 ## 4. Verification
 
 `alr build`, AUnit suites via `alr test` (Superblock + Streaming +
-Symbol + Attributes + Writer + Chunked: 49 routines on synthetic structures
+Symbol + Attributes + Writer + Chunked: 53 routines on synthetic structures
 plus a temp-file round trip), `gnatprove --mode=silver --level=2`
 with zero unproved checks, and the E2E oracle
 (`tests/e2e_oracle.sh`): dataset fixtures generated with `h5import`,
 attribute fixtures with `h5py` (`libver='earliest'`, v1 headers),
-written files generated by the library itself and verified with
-`h5dump`/`h5ls` plus a byte-identical read-back through the reader,
+written files (single and multi) generated by the library itself
+and verified with `h5dump`/`h5ls`/`h5py` plus a byte-identical
+read-back through the reader, and the differential compat oracle
+(`tests/compat.sh`): Ada, C, and h5py producers crossed with our,
+h5dump, and h5py readers,
 group listings, dataset bytes, and attribute values diffed against
 `h5ls`/`h5dump`, negatives (big-endian, unknown-filter/partial-edge, string/array
 attributes, missing names, malformed write requests) refused, plus C

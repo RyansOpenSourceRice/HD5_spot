@@ -1,13 +1,15 @@
 --  Copyright 2026 Ryan
 --  SPDX-License-Identifier: Apache-2.0
 --
---  Writer, v0.5.0: single contiguous-dataset files. Encoders for the
---  version-2 superblock, the root-group structures (symbol table,
---  one-link B-tree, one-entry SNOD, local heap), and version-1
---  dataset headers (dataspace, datatype, contiguous layout), plus
---  the file-layout planner that assigns every address. Layouts per
---  the HDF5 File Format Specification (see DESIGN.md References);
---  byte patterns mirror what h5import and h5py emit.
+--  Writer, v0.5.0 single plus v0.7.0 multi contiguous-dataset
+--  files. Encoders for the version-2 superblock, group structures
+--  (symbol table, B-tree, SNOD, local heap), and version-1 dataset
+--  headers (dataspace, datatype, contiguous layout), plus
+--  file-layout planners that assign every address. Layouts per the
+--  HDF5 File Format Specification (see DESIGN.md References); byte
+--  patterns mirror what h5import and h5py emit. Multi-file bounds
+--  are bounded subsets of spec-unbounded structures for SPARK proof
+--  and streaming.
 
 pragma SPARK_Mode (On);
 
@@ -24,12 +26,25 @@ package Hd5_Spot.Writer is
 
    --  Version-1 group B-tree node size readers load (K=16
    --  internal sizing: 8 byte head, two sibling addresses,
-   --  33 keys and 32 children of 8 bytes).
+   --  33 keys and 32 children of 8 bytes). One node per group
+   --  suffices while each group holds at most Snod_Links entries
+   --  (single SNOD child, the HDF5 leaf default).
    Btree_1_Size : constant Natural := 544;
 
    --  Version-1 SNOD node size readers load (2K entries with the
    --  K=4 leaf default: 8 byte head, eight 40 byte entries).
+   --  Each written group holds at most Snod_Links links.
    Snod_1_Size : constant Natural := 328;
+   Snod_Links : constant Positive := 8;
+
+   --  Multi-file bounds (bounded subsets of spec-unbounded
+   --  structures): group and dataset counts, path lengths, and the
+   --  metadata image. Values stream per dataset (1 MiB each, the
+   --  v0.5.0 cap retained); only metadata is buffered.
+   Max_Write_Groups : constant Positive := 8;
+   Max_Write_Datasets : constant Positive := 8;
+   Max_Write_Path : constant Positive := 256;
+   Max_Write_Meta : constant Positive := 16_384;
 
    --  Dtype order bytes: signed and unsigned fixed-point, float.
    Order_Signed_LE   : constant Unsigned_8 := 16#08#;
@@ -144,6 +159,138 @@ package Hd5_Spot.Writer is
      Pre => Last <= Buf'Last
        and then (Buf'First = 1 or else Last >= Buf'First - 1)
        and then Name'Length in 1 .. 256
+       and then Buf'Last <= Buffer_Index'Last - 16_384;
+
+   type Path_Bytes is array (1 .. Max_Write_Path) of Unsigned_8;
+
+   type Group_In is record
+      Len  : Natural;
+      Text : Path_Bytes;
+   end record;
+
+   type Group_In_Array is
+     array (Positive range 1 .. Max_Write_Groups) of Group_In;
+
+   type Dataset_In is record
+      Path_Len : Natural;
+      Path     : Path_Bytes;
+      Rank     : Natural;
+      Dims     : Dim_Array;
+      D_Class  : Unsigned_8;
+      D_Flags  : Unsigned_8;
+      D_Size   : Natural;
+      Data_Len : Unsigned_64;
+   end record;
+
+   type Dataset_In_Array is
+     array (Positive range 1 .. Max_Write_Datasets) of Dataset_In;
+
+   --  One link inside a group: last-component name, heap offset of
+   --  the name in the group heap, the child object-header address
+   --  (subgroup header or dataset header), and for subgroup
+   --  children the cached B-tree/heap addresses (SNOD cache type 1,
+   --  the HDF5 group-link norm; dataset links use cache type 0).
+   type Child_Link is record
+      Name_Len    : Natural;
+      Name        : Path_Bytes;
+      Heap_Off    : Unsigned_64;
+      Child_Addr  : File_Offset;
+      Is_Group    : Boolean;
+      Child_Btree : File_Offset;
+      Child_Heap  : File_Offset;
+   end record;
+
+   type Child_Array is
+     array (Positive range 1 .. Snod_Links) of Child_Link;
+
+   type Group_Plan is record
+      Header_Addr : File_Offset;
+      Btree_Addr  : File_Offset;
+      Snod_Addr   : File_Offset;
+      Heap_Addr   : File_Offset;
+      Heap_Seg    : File_Offset;
+      Heap_Seg_Len : Natural;
+      N_Links     : Natural;
+      Links       : Child_Array;
+   end record;
+
+   type Group_Plan_Array is
+     array (Positive range 1 .. Max_Write_Groups) of Group_Plan;
+
+   type Dataset_Plan is record
+      Path_Len    : Natural;
+      Path        : Path_Bytes;
+      Header_Addr : File_Offset;
+      Header_Size : Natural;
+      Data_Addr   : File_Offset;
+      Data_Size   : Unsigned_64;
+   end record;
+
+   type Dataset_Plan_Array is
+     array (Positive range 1 .. Max_Write_Datasets) of Dataset_Plan;
+
+   type Multi_Layout is record
+      N_Groups   : Natural;
+      Groups     : Group_Plan_Array;
+      N_Datasets : Natural;
+      Datasets   : Dataset_Plan_Array;
+      Eof_At     : File_Offset;
+      Meta_End   : File_Offset;
+   end record;
+
+   --  Validate multi-object requests and assign every address: root
+   --  plus N_Groups explicit/implicit groups (total including root
+   --  at most Max_Write_Groups) and N_Datasets contiguous datasets.
+   --  Group paths exclude root ("" is the root, never listed);
+   --  dataset paths are full paths (parent "" means root). Names
+   --  follow HDF5 link rules (no '/' or NUL inside components,
+   --  component 1 .. 255 bytes, depth at most 8, full path at most
+   --  256 bytes); intermediate groups auto-create (h5py norm).
+   --  Each group holds at most Snod_Links links (single SNOD child,
+   --  the K=4 leaf default); each value is at most Max_Read_Chunk
+   --  (the v0.5.0 cap retained) and metadata at most Max_Write_Meta.
+   --  Children sort by name bytes (HDF5 name order). Anything else
+   --  is Bad_Layout (malformed) or Unsupported (valid but beyond
+   --  the bounded subset), never a truncated file.
+   procedure Plan_Multi_File
+     (N_Groups   : Natural;
+      Group_Paths: Group_In_Array;
+      N_Datasets : Natural;
+      Datasets   : Dataset_In_Array;
+      Layout     : out Multi_Layout;
+      Error      : out Error_Kind);
+
+   --  Encode one version-1 SNOD node with N link entries (cache
+   --  type none, remaining entries zero). Needs Snod_1_Size bytes.
+   procedure Encode_Snod_N
+     (Buf      : in out Byte_Buffer;
+      Last     : in out Natural;
+      Links    : Child_Array;
+      N_Links  : Natural;
+      Error    : out Error_Kind)
+   with
+     Pre => N_Links in 1 .. Snod_Links
+       and then Last <= Buf'Last
+       and then (Buf'First = 1 or else Last >= Buf'First - 1)
+       and then Buf'Last <= Buffer_Index'Last - 16_384;
+
+   --  Encode a local heap (header plus data segment) holding N
+   --  NUL-terminated names: 8 zero bytes, packed names, zero
+   --  padding, one free block. Needs 32 + Seg_Len bytes where
+   --  Seg_Len = 8 + sum Pad8(len+1) + 16.
+   procedure Encode_Heap_Multi
+     (Buf      : in out Byte_Buffer;
+      Last     : in out Natural;
+      Links    : Child_Array;
+      N_Links  : Natural;
+      Seg_Addr : File_Offset;
+      Seg_Len  : Natural;
+      Error    : out Error_Kind)
+   with
+     Pre => N_Links in 1 .. Snod_Links
+       and then Seg_Len in 32 .. 4_096
+       and then Last <= Buf'Last
+       and then (Buf'First = 1 or else Last >= Buf'First - 1)
        and then Buf'Last <= Buffer_Index'Last - 16_384;
 
    --  Encode one version-1 dataset header (dataspace without maxima,

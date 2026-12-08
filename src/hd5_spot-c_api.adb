@@ -594,4 +594,193 @@ package body Hd5_Spot.C_API is
       return To_C_Error (E);
    end Hd5_Write_Dataset_File;
 
+   function Hd5_Write_Multi_File
+     (File      : Interfaces.C.Strings.chars_ptr;
+      Groups    : System.Address;
+      Ngroups   : size_t;
+      Datasets  : System.Address;
+      Ndatasets : size_t) return int
+   is
+      use System.Storage_Elements;
+      use type System.Address;
+      type Group_Ptr_Array is
+        array (0 .. 7) of aliased Interfaces.C.Strings.chars_ptr;
+      package Group_Overlay is
+        new System.Address_To_Access_Conversions (Group_Ptr_Array);
+      type C_Dataset_Array is
+        array (0 .. 7) of aliased C_Dataset_In;
+      package Dataset_Overlay is
+        new System.Address_To_Access_Conversions (C_Dataset_Array);
+      G_Array : Hd5_Spot.Groups.Group_Name_Array;
+      D_Array : Hd5_Spot.Groups.Dataset_Spec_Array;
+      NG : Natural := 0;
+      Num_D : Natural := 0;
+      E  : Error_Kind;
+   begin
+      for G in G_Array'Range loop
+         G_Array (G) := (Len => 0, Text => [others => ' ']);
+      end loop;
+      for D in D_Array'Range loop
+         D_Array (D) :=
+           (Path_Len => 0, Path => [others => ' '], Rank => 0,
+            Dims => [others => 0], D_Class => 0, D_Flags => 0,
+            D_Size => 0, Data_Addr => System.Null_Address,
+            Data_Len => 0);
+      end loop;
+      if File = Null_Ptr then
+         Note (Bad_Handle);
+         return HD5_BAD_HANDLE;
+      end if;
+      if Ngroups > size_t (Hd5_Spot.Groups.Max_Write_Groups)
+        or else Ndatasets > size_t (Hd5_Spot.Groups.Max_Write_Datasets)
+      then
+         Note (Unsupported);
+         return HD5_UNSUPPORTED;
+      end if;
+      if Ngroups > 0 and then Groups = System.Null_Address then
+         Note (Bad_Handle);
+         return HD5_BAD_HANDLE;
+      end if;
+      if Ndatasets > 0 and then Datasets = System.Null_Address then
+         Note (Bad_Handle);
+         return HD5_BAD_HANDLE;
+      end if;
+      if Ngroups = 0 and then Ndatasets = 0 then
+         Note (Bad_Layout);
+         return HD5_BAD_LAYOUT;
+      end if;
+      NG := Natural (Ngroups);
+      Num_D := Natural (Ndatasets);
+      begin
+         for G in 0 .. 7 loop
+            exit when G >= NG;
+            declare
+               GP : constant Interfaces.C.Strings.chars_ptr :=
+                 Group_Overlay.To_Pointer (Groups).all (G);
+               GS : constant String :=
+                 (if GP = Null_Ptr then "" else Value (GP));
+            begin
+               if GP = Null_Ptr
+                 or else GS'Length = 0
+                 or else GS'Length > 256
+               then
+                  Note (Bad_Layout);
+                  return HD5_BAD_LAYOUT;
+               end if;
+               G_Array (G + 1).Len := GS'Length;
+               for C in 1 .. GS'Length loop
+                  G_Array (G + 1).Text (C) := GS (GS'First + (C - 1));
+               end loop;
+            end;
+         end loop;
+         for D in 0 .. 7 loop
+            exit when D >= Num_D;
+            declare
+               DS : C_Dataset_In renames
+                 Dataset_Overlay.To_Pointer (Datasets).all (D);
+               Total : Unsigned_64 := 1;
+               Need  : Unsigned_64;
+               D_Class : Unsigned_8;
+               D_Flags : Unsigned_8;
+               D_Size  : Natural;
+            begin
+               if DS.Path = Null_Ptr then
+                  Note (Bad_Handle);
+                  return HD5_BAD_HANDLE;
+               end if;
+               declare
+                  PS : constant String := Value (DS.Path);
+               begin
+                  if PS'Length = 0 or else PS'Length > 256 then
+                     Note (Bad_Layout);
+                     return HD5_BAD_LAYOUT;
+                  end if;
+                  D_Array (D + 1).Path_Len := PS'Length;
+                  for C in 1 .. PS'Length loop
+                     D_Array (D + 1).Path (C) :=
+                       PS (PS'First + (C - 1));
+                  end loop;
+               end;
+               if DS.Rank < 1 or else DS.Rank > 8 then
+                  Note (Bad_Layout);
+                  return HD5_BAD_LAYOUT;
+               end if;
+               D_Array (D + 1).Rank := Natural (DS.Rank);
+               for K in 1 .. Natural (DS.Rank) loop
+                  D_Array (D + 1).Dims (K) :=
+                    Unsigned_64 (DS.Dims (K - 1));
+                  if D_Array (D + 1).Dims (K) = 0 then
+                     Note (Bad_Layout);
+                     return HD5_BAD_LAYOUT;
+                  end if;
+                  if Total > Unsigned_64'Last
+                    / D_Array (D + 1).Dims (K)
+                  then
+                     Note (Unsupported);
+                     return HD5_UNSUPPORTED;
+                  end if;
+                  Total := Total * D_Array (D + 1).Dims (K);
+               end loop;
+               if DS.Dtype_Class = 0 then
+                  D_Class := Class_Fixed_Point;
+                  D_Flags := Hd5_Spot.Writer.Order_Signed_LE;
+               elsif DS.Dtype_Class = 1 then
+                  D_Class := Class_Floating;
+                  D_Flags := Hd5_Spot.Writer.Order_Float_LE;
+               elsif DS.Dtype_Class = 2 then
+                  D_Class := Class_Fixed_Point;
+                  D_Flags := Hd5_Spot.Writer.Order_Unsigned_LE;
+               else
+                  Note (Bad_Layout);
+                  return HD5_BAD_LAYOUT;
+               end if;
+               if DS.Dtype_Size = 1 or else DS.Dtype_Size = 2
+                 or else DS.Dtype_Size = 4 or else DS.Dtype_Size = 8
+               then
+                  D_Size := Natural (DS.Dtype_Size);
+               else
+                  Note (Bad_Layout);
+                  return HD5_BAD_LAYOUT;
+               end if;
+               if D_Class = Class_Floating
+                 and then D_Size /= 4 and then D_Size /= 8
+               then
+                  Note (Unsupported);
+                  return HD5_UNSUPPORTED;
+               end if;
+               if Total > Unsigned_64'Last / Unsigned_64 (D_Size) then
+                  Note (Unsupported);
+                  return HD5_UNSUPPORTED;
+               end if;
+               Need := Total * Unsigned_64 (D_Size);
+               if Need /= Unsigned_64 (DS.Len) then
+                  Note (Bad_Layout);
+                  return HD5_BAD_LAYOUT;
+               end if;
+               if DS.Len > unsigned_long_long (Max_Read_Chunk) then
+                  Note (No_Space);
+                  return HD5_NO_SPACE;
+               end if;
+               if DS.Data = System.Null_Address then
+                  Note (Bad_Handle);
+                  return HD5_BAD_HANDLE;
+               end if;
+               D_Array (D + 1).D_Class := D_Class;
+               D_Array (D + 1).D_Flags := D_Flags;
+               D_Array (D + 1).D_Size := D_Size;
+               D_Array (D + 1).Data_Addr := DS.Data;
+               D_Array (D + 1).Data_Len := Unsigned_64 (DS.Len);
+            end;
+         end loop;
+         Hd5_Spot.Groups.Create_Multi_File
+           (Value (File), NG, G_Array, Num_D, D_Array, E);
+      exception
+         when others =>
+            E := Io_Error;
+      end;
+      Note (E);
+      return To_C_Error (E);
+   end Hd5_Write_Multi_File;
+
+
 end Hd5_Spot.C_API;

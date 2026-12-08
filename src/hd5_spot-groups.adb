@@ -3,9 +3,13 @@
 
 pragma SPARK_Mode (Off);
 
-with Hd5_Spot.Writer;
+with System.Address_To_Access_Conversions;
+with System.Storage_Elements;
 
 package body Hd5_Spot.Groups is
+
+   package U8_Overlay is
+     new System.Address_To_Access_Conversions (Unsigned_8);
 
    use Hd5_Spot.Stream_File;
 
@@ -781,6 +785,337 @@ package body Hd5_Spot.Groups is
         (Node, Node'First, S_Off, View, Plan, E);
       Error := E;
    end Resolve_Chunk_List;
+
+   procedure Create_Multi_File
+     (File_Path  : String;
+      N_Groups   : Natural;
+      Groups     : Group_Name_Array;
+      N_Datasets : Natural;
+      Datasets   : Dataset_Spec_Array;
+      Error      : out Error_Kind)
+   is
+      use Hd5_Spot.Writer;
+      use System.Storage_Elements;
+      use type System.Address;
+      WGroups : Group_In_Array;
+      WDatasets : Dataset_In_Array;
+      Layout  : Multi_Layout;
+      Img     : Byte_Buffer (1 .. Buffer_Index (16_384));
+      Last    : Natural := 0;
+      H       : Stream_File.Handle;
+      E       : Error_Kind;
+      Tmp     : Byte_Buffer (1 .. Buffer_Index (Max_Read_Chunk));
+   begin
+      Error := Bad_Layout;
+      if File_Path'Length = 0 then
+         return;
+      end if;
+      if N_Groups > Max_Write_Groups
+        or else N_Datasets > Max_Write_Datasets
+      then
+         Error := Unsupported;
+         return;
+      end if;
+      if N_Groups = 0 and then N_Datasets = 0 then
+         return;
+      end if;
+      for I in 1 .. Max_Write_Groups loop
+         WGroups (I) := (Len => 0, Text => [others => 0]);
+         exit when I > N_Groups;
+         if Groups (I).Len = 0 or else Groups (I).Len > 256 then
+            return;
+         end if;
+         WGroups (I).Len := Groups (I).Len;
+         for B in 1 .. 256 loop
+            exit when B > Groups (I).Len;
+            if Groups (I).Text (B) = Character'Val (0) then
+               return;
+            end if;
+            WGroups (I).Text (B) :=
+              Unsigned_8 (Character'Pos (Groups (I).Text (B)));
+         end loop;
+      end loop;
+      for I in 1 .. Max_Write_Datasets loop
+         WDatasets (I) :=
+           (Path_Len => 0, Path => [others => 0],
+            Rank => 0, Dims => [others => 0],
+            D_Class => 16#FF#, D_Flags => 0, D_Size => 0,
+            Data_Len => 0);
+         exit when I > N_Datasets;
+         if Datasets (I).Path_Len = 0
+           or else Datasets (I).Path_Len > 256
+         then
+            return;
+         end if;
+         if Datasets (I).Rank not in 1 .. Dataset.Max_Dims then
+            return;
+         end if;
+         if Datasets (I).Data_Len = 0 then
+            return;
+         end if;
+         if Datasets (I).Data_Len > Unsigned_64 (Max_Read_Chunk) then
+            Error := No_Space;
+            return;
+         end if;
+         if Datasets (I).Data_Addr = System.Null_Address then
+            Error := Bad_Handle;
+            return;
+         end if;
+         WDatasets (I).Path_Len := Datasets (I).Path_Len;
+         for B in 1 .. 256 loop
+            exit when B > Datasets (I).Path_Len;
+            if Datasets (I).Path (B) = Character'Val (0) then
+               Error := Bad_Layout;
+               return;
+            end if;
+            WDatasets (I).Path (B) :=
+              Unsigned_8 (Character'Pos (Datasets (I).Path (B)));
+         end loop;
+         WDatasets (I).Rank := Datasets (I).Rank;
+         WDatasets (I).Dims := Datasets (I).Dims;
+         WDatasets (I).D_Class := Datasets (I).D_Class;
+         WDatasets (I).D_Flags := Datasets (I).D_Flags;
+         WDatasets (I).D_Size := Datasets (I).D_Size;
+         WDatasets (I).Data_Len := Datasets (I).Data_Len;
+      end loop;
+
+      Plan_Multi_File
+        (N_Groups, WGroups, N_Datasets, WDatasets, Layout, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if Layout.Meta_End = 0
+        or else Layout.Meta_End > File_Offset (16_384)
+      then
+         Error := Unsupported;
+         return;
+      end if;
+
+      Encode_Superblock (Img, Last, Layout.Eof_At,
+        Layout.Groups (1).Header_Addr, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if File_Offset (Last) /= Layout.Groups (1).Header_Addr then
+         Error := Bad_Layout;
+         return;
+      end if;
+      for G in 1 .. Max_Write_Groups loop
+         exit when G > Layout.N_Groups;
+         Encode_Group_Header
+           (Img, Last, Layout.Groups (G).Btree_Addr,
+            Layout.Groups (G).Heap_Addr, E);
+         if E /= None then
+            Error := E;
+            return;
+         end if;
+         if File_Offset (Last) /= Layout.Groups (G).Btree_Addr then
+            Error := Bad_Layout;
+            return;
+         end if;
+         --  Group B-tree key is the heap offset of the last
+         --  (greatest) link in the child SNOD (HDF5 name order;
+         --  single-link groups keep 8).
+         Encode_Btree_1
+           (Img, Last, Layout.Groups (G).Snod_Addr,
+            Layout.Groups (G).Links
+              (Layout.Groups (G).N_Links).Heap_Off, E);
+         if E /= None then
+            Error := E;
+            return;
+         end if;
+         if File_Offset (Last) /= Layout.Groups (G).Snod_Addr then
+            Error := Bad_Layout;
+            return;
+         end if;
+         Encode_Snod_N
+           (Img, Last, Layout.Groups (G).Links,
+            Layout.Groups (G).N_Links, E);
+         if E /= None then
+            Error := E;
+            return;
+         end if;
+         if File_Offset (Last) /= Layout.Groups (G).Heap_Addr then
+            Error := Bad_Layout;
+            return;
+         end if;
+         Encode_Heap_Multi
+           (Img, Last, Layout.Groups (G).Links,
+            Layout.Groups (G).N_Links,
+            Layout.Groups (G).Heap_Seg,
+            Layout.Groups (G).Heap_Seg_Len, E);
+         if E /= None then
+            Error := E;
+            return;
+         end if;
+         if G < Layout.N_Groups then
+            if File_Offset (Last)
+              /= Layout.Groups (G + 1).Header_Addr
+            then
+               Error := Bad_Layout;
+               return;
+            end if;
+         elsif Layout.N_Datasets > 0 then
+            if File_Offset (Last)
+              /= Layout.Datasets (1).Header_Addr
+            then
+               Error := Bad_Layout;
+               return;
+            end if;
+         else
+            if File_Offset (Last) /= Layout.Meta_End then
+               Error := Bad_Layout;
+               return;
+            end if;
+         end if;
+      end loop;
+      for D in 1 .. Max_Write_Datasets loop
+         exit when D > Layout.N_Datasets;
+         declare
+            Found : Natural := 0;
+         begin
+            for S in 1 .. Max_Write_Datasets loop
+               exit when S > N_Datasets;
+               if Datasets (S).Path_Len
+                 = Layout.Datasets (D).Path_Len
+               then
+                  declare
+                     Same : Boolean := True;
+                  begin
+                     for B in 1 .. 256 loop
+                        exit when B > Datasets (S).Path_Len;
+                        if Unsigned_8 (Character'Pos
+                          (Datasets (S).Path (B)))
+                          /= Layout.Datasets (D).Path (B)
+                        then
+                           Same := False;
+                        end if;
+                     end loop;
+                     if Same then
+                        Found := S;
+                     end if;
+                  end;
+               end if;
+            end loop;
+            if Found = 0 then
+               Error := Bad_Layout;
+               return;
+            end if;
+            Encode_Dataset_Header
+              (Img, Last, Datasets (Found).Rank,
+               Datasets (Found).Dims, Datasets (Found).D_Class,
+               Datasets (Found).D_Flags, Datasets (Found).D_Size,
+               Layout.Datasets (D).Data_Addr,
+               Layout.Datasets (D).Data_Size, E);
+            if E /= None then
+               Error := E;
+               return;
+            end if;
+            if D < Layout.N_Datasets then
+               if File_Offset (Last)
+                 /= Layout.Datasets (D + 1).Header_Addr
+               then
+                  Error := Bad_Layout;
+                  return;
+               end if;
+            else
+               if File_Offset (Last) /= Layout.Meta_End then
+                  Error := Bad_Layout;
+                  return;
+               end if;
+            end if;
+         end;
+      end loop;
+
+      Stream_File.Create_Write (File_Path, H, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Stream_File.Write_At
+        (H, 0,
+         Img (Img'First .. Img'First + Natural (Layout.Meta_End) - 1),
+         E);
+      if E /= None then
+         Stream_File.Close (H);
+         Error := E;
+         return;
+      end if;
+      for D in 1 .. Max_Write_Datasets loop
+         exit when D > Layout.N_Datasets;
+         declare
+            Found : Natural := 0;
+            Sent  : Unsigned_64 := 0;
+         begin
+            for S in 1 .. Max_Write_Datasets loop
+               exit when S > N_Datasets;
+               if Datasets (S).Path_Len
+                 = Layout.Datasets (D).Path_Len
+               then
+                  declare
+                     Same : Boolean := True;
+                  begin
+                     for B in 1 .. 256 loop
+                        exit when B > Datasets (S).Path_Len;
+                        if Unsigned_8 (Character'Pos
+                          (Datasets (S).Path (B)))
+                          /= Layout.Datasets (D).Path (B)
+                        then
+                           Same := False;
+                        end if;
+                     end loop;
+                     if Same then
+                        Found := S;
+                     end if;
+                  end;
+               end if;
+            end loop;
+            if Found = 0 then
+               Stream_File.Close (H);
+               Error := Bad_Layout;
+               return;
+            end if;
+            if Datasets (Found).Data_Len
+              /= Layout.Datasets (D).Data_Size
+            then
+               Stream_File.Close (H);
+               Error := Bad_Layout;
+               return;
+            end if;
+            while Sent < Datasets (Found).Data_Len loop
+               declare
+                  Want : constant Unsigned_64 :=
+                    Unsigned_64'Min
+                      (Datasets (Found).Data_Len - Sent,
+                       Unsigned_64 (Max_Read_Chunk));
+                  Got : constant Natural := Natural (Want);
+               begin
+                  for I in 1 .. Got loop
+                     Tmp (Buffer_Index (I)) :=
+                       U8_Overlay.To_Pointer
+                         (Datasets (Found).Data_Addr
+                          + Storage_Offset (Sent)
+                          + Storage_Offset (I - 1)).all;
+                  end loop;
+                  Stream_File.Write_At
+                    (H, Layout.Datasets (D).Data_Addr + Sent,
+                     Tmp (Tmp'First .. Tmp'First + Got - 1), E);
+                  if E /= None then
+                     Stream_File.Close (H);
+                     Error := E;
+                     return;
+                  end if;
+                  Sent := Sent + Want;
+               end;
+            end loop;
+         end;
+      end loop;
+      Stream_File.Close (H);
+      Error := None;
+   end Create_Multi_File;
+
 
    procedure Create_Dataset_File
      (Path    : String;

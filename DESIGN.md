@@ -1,4 +1,4 @@
-# DESIGN — hd5_spot v0.6.2
+# DESIGN — hd5_spot v0.7.0
 
 Audience: the next maintainer re-deriving the architecture. `SPECIFICATION.md`
 is the contract; this file is the reasoning. `ROADMAP.md` is the direction.
@@ -206,6 +206,41 @@ scatter). Two oracle facts carried over: h5import 4x6/2x2 and h5py
 8x8/4x4 both present single-leaf maps with sorted origins, and
 filtered h5py files (gzip) were refused by the pipeline message
 before the map ran; v0.6.2 parses them (see below).
+
+## Why multi-file planning stays in SPARK and I/O in shims
+
+v0.7.0 generalizes the v0.5.0 single-file planner: the group table
+is root plus explicit and implicit parent groups (total including
+root at most 8), datasets sort by full path bytes, children sort by
+last-component name bytes (HDF5 name order). Each group keeps one
+B-tree node (the K=16 internal sizing, 544 bytes) with a single SNOD
+child; the B-tree key is the heap offset of the last link (h5py
+emits the greatest offset, not the first — single-link files keep
+8 either way). Subgroup SNOD entries use cache type 1 with the
+child B-tree/heap addresses; dataset links stay cache type 0. Heap
+segments pack NUL-terminated names (8-byte prefix, padded names,
+one 16-byte free block). Dataset headers reuse the v0.5.0 encoders
+(dataspace without maxima, LE integer/float, contiguous v3);
+float messages carry precision - 1 in bytes 2-3 (31 for f32,
+63 for f64 — a latent v0.5.0 bug caught by h5py's "mantissa and
+sign positions overlap" error, fixed here). Addresses assign in
+table order (groups, headers, values back-to-back); drift checks
+after every encode turn planner/encoder skew into errors instead
+of corrupt files. Bounds (8 groups, 8 datasets, 256-byte paths,
+16 KiB metadata, 1 MiB per value) are bounded subsets of
+spec-unbounded structures for proof and streaming; over-cap
+shapes stay Unsupported.
+
+## Why compat is differential against h5py and hdf5-tools
+
+The file format is the contract: `tests/compat.sh` writes one
+canonical tree (root i32, nested i32, nested f64) from three
+producers (Ada `write_multi`, C `hd5_write_multi_file`, h5py with
+`libver='earliest'`) and reads every dataset with three readers
+(our `read_dataset`, `h5dump -b`, `h5py`), plus `h5ls -r` tree
+comparison. Ada and C share the SPARK planner, so their files are
+byte-identical by construction (asserted in CI). Reference bytes
+come from h5py/h5import fixtures pinned like the v0.3.0 oracle.
 
 ## Why shuffle/deflate live in C outside SPARK
 
