@@ -5,6 +5,7 @@ pragma SPARK_Mode (Off);
 
 with System.Address_To_Access_Conversions;
 with System.Storage_Elements;
+with Hd5_Spot.Groups;
 with Hd5_Spot.Stream_File;
 with Hd5_Spot.Superblock;
 
@@ -43,7 +44,8 @@ package body Hd5_Spot.C_API is
         when Io_Error     => HD5_IO_ERROR,
         when Not_Open     => HD5_NOT_OPEN,
         when Bad_Handle   => HD5_BAD_HANDLE,
-        when Too_Many_Open => HD5_TOO_MANY);
+        when Too_Many_Open => HD5_TOO_MANY,
+        when Not_Found    => HD5_NOT_FOUND);
 
    function In_Table (H : int) return Boolean is
      (H >= 1 and then H <= int (Max_Open_Files)
@@ -176,5 +178,88 @@ package body Hd5_Spot.C_API is
    begin
       return To_Chars_Ptr (Msg'Unchecked_Access);
    end Hd5_Last_Error;
+
+   function Hd5_List_Names
+     (H     : int;
+      Path  : Interfaces.C.Strings.chars_ptr;
+      Buf   : System.Address;
+      Cap   : size_t;
+      Count : access int) return int
+   is
+      use System.Storage_Elements;
+      Head   : Byte_Buffer (1 .. Buffer_Index (512));
+      Super  : Hd5_Spot.Superblock.Superblock_View;
+      H_Addr : File_Offset;
+      Links  : Hd5_Spot.Groups.Link_Array;
+      Found  : Natural;
+      E      : Error_Kind;
+      Dst_Off : Storage_Offset := 0;
+   begin
+      if Path = Null_Ptr or else Buf = System.Null_Address
+        or else Count = null
+      then
+         Note (Bad_Handle);
+         return HD5_BAD_HANDLE;
+      end if;
+      if not In_Table (H) then
+         Note ((if H >= 1 and then H <= int (Max_Open_Files)
+                then Not_Open else Bad_Handle));
+         return (if H >= 1 and then H <= int (Max_Open_Files)
+                 then HD5_NOT_OPEN else HD5_BAD_HANDLE);
+      end if;
+      begin
+         Hd5_Spot.Stream_File.Read_At
+           (Hd5_Spot.Stream_File.Handle (H), 0, Head, E);
+         if E = None then
+            Hd5_Spot.Superblock.Parse (Head, Head'First, Super, E);
+         end if;
+      exception
+         when others =>
+            E := Io_Error;
+      end;
+      if E /= None then
+         Note (E);
+         return To_C_Error (E);
+      end if;
+      begin
+         Hd5_Spot.Groups.Resolve_Path
+           (Hd5_Spot.Stream_File.Handle (H),
+            Super.Root_Header_Address,
+            Super.Size_Of_Offsets, Super.Size_Of_Lengths,
+            Value (Path), H_Addr, E);
+         if E = None then
+            Hd5_Spot.Groups.List_Group
+              (Hd5_Spot.Stream_File.Handle (H), H_Addr,
+               Super.Size_Of_Offsets, Super.Size_Of_Lengths,
+               Links, Found, E);
+         end if;
+      exception
+         when others =>
+            E := Io_Error;
+      end;
+      Note (E);
+      if E /= None then
+         return To_C_Error (E);
+      end if;
+      Count.all := int (Found);
+      for I in 1 .. Found loop
+         declare
+            Need : constant Storage_Offset :=
+              Storage_Offset (Links (I).Len) + 1;
+         begin
+            if Dst_Off + Need > Storage_Offset (Cap) then
+               return HD5_NO_SPACE;
+            end if;
+            for C in 1 .. Links (I).Len loop
+               U8_Overlay.To_Pointer
+                 (Buf + Dst_Off + Storage_Offset (C - 1)).all :=
+                   Character'Pos (Links (I).Name (C));
+            end loop;
+            U8_Overlay.To_Pointer (Buf + Dst_Off + Need - 1).all := 0;
+            Dst_Off := Dst_Off + Need;
+         end;
+      end loop;
+      return HD5_OK;
+   end Hd5_List_Names;
 
 end Hd5_Spot.C_API;

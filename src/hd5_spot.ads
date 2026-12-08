@@ -73,7 +73,8 @@ package Hd5_Spot is
       Io_Error,
       Not_Open,
       Bad_Handle,
-      Too_Many_Open);
+      Too_Many_Open,
+      Not_Found);
 
    function Has_Signature (Buf : Byte_Buffer) return Boolean is
      (Buf'Length >= Signature_Size

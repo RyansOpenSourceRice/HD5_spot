@@ -54,25 +54,23 @@ package body Streaming_Cases is
       Hdr := [others => 0];
       Hdr (1) := 1;
       Put_LE16 (Hdr, 3, 3);
-      Put_LE16 (Hdr, 13, Msg_Dataspace);
-      Put_LE16 (Hdr, 15, 24);
-      Hdr (21) := 1;
-      Hdr (22) := 2;
-      Put_LE32 (Hdr, 29, 4);
-      Put_LE32 (Hdr, 33, 4);
-      Put_LE32 (Hdr, 37, 6);
-      Put_LE32 (Hdr, 41, 6);
-      Put_LE16 (Hdr, 45, Msg_Datatype);
-      Put_LE16 (Hdr, 47, 8);
-      Hdr (53) := 16#10#;
-      Hdr (54) := 0;
-      Put_LE32 (Hdr, 57, 4);
-      Put_LE16 (Hdr, 61, Msg_Data_Layout);
-      Put_LE16 (Hdr, 63, 12);
-      Hdr (69) := 3;
-      Hdr (70) := 2;
-      Hdr (71) := Layout_Contiguous;
-      Put_LE64 (Hdr, 73, 4096);
+      Put_LE16 (Hdr, 17, Msg_Dataspace);
+      Put_LE16 (Hdr, 19, 24);
+      Hdr (25) := 1;
+      Hdr (26) := 2;
+      Put_LE64 (Hdr, 33, 4);
+      Put_LE64 (Hdr, 41, 6);
+      Put_LE16 (Hdr, 49, Msg_Datatype);
+      Put_LE16 (Hdr, 51, 8);
+      Hdr (57) := 16#10#;
+      Hdr (58) := 0;
+      Put_LE32 (Hdr, 61, 4);
+      Put_LE16 (Hdr, 65, Msg_Data_Layout);
+      Put_LE16 (Hdr, 67, 24);
+      Hdr (73) := 3;
+      Hdr (74) := Layout_Contiguous;
+      Put_LE64 (Hdr, 75, 4096);
+      Put_LE64 (Hdr, 83, 96);
    end Make_Header;
 
    procedure Test_Locate (T : in out Case_T) is
@@ -82,7 +80,7 @@ package body Streaming_Cases is
       Error : Error_Kind;
    begin
       Make_Header (Hdr);
-      Locate (Hdr, Hdr'First, View, Error);
+      Locate (Hdr, Hdr'First, 8, 8, View, Error);
       Assert (Error = None, "locate ok, got " & Error'Image);
       Assert (View.Rank = 2, "rank 2");
       Assert (View.Dims (1) = 4 and then View.Dims (2) = 6, "dims 4x6");
@@ -101,8 +99,8 @@ package body Streaming_Cases is
       Error : Error_Kind;
    begin
       Make_Header (Hdr);
-      Hdr (71) := Layout_Chunked;
-      Locate (Hdr, Hdr'First, View, Error);
+      Hdr (74) := Layout_Chunked;
+      Locate (Hdr, Hdr'First, 8, 8, View, Error);
       Assert (Error = Unsupported, "chunked is Unsupported, never misread");
    end Test_Chunked_Unsupported;
 

@@ -11,6 +11,7 @@ with AUnit.Test_Suites; use AUnit.Test_Suites;
 use type AUnit.Status;
 with Superblock_Cases;
 with Streaming_Cases;
+with Symbol_Cases;
 
 procedure Test_Runner is
    function Suite return Access_Test_Suite is
@@ -18,6 +19,7 @@ procedure Test_Runner is
    begin
       S.Add_Test (Superblock_Cases.Suite);
       S.Add_Test (Streaming_Cases.Suite);
+      S.Add_Test (Symbol_Cases.Suite);
       return S;
    end Suite;
 

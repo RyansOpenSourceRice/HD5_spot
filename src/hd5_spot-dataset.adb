@@ -114,6 +114,8 @@ package body Hd5_Spot.Dataset is
    procedure Locate
      (Buf     : Byte_Buffer;
       Hdr_Pos : Buffer_Index;
+      S_Off   : Natural;
+      S_Len   : Natural;
       View    : out Dataset_View;
       Error   : out Error_Kind)
    is
@@ -124,6 +126,8 @@ package body Hd5_Spot.Dataset is
       M_Size    : Unsigned_16;
       Rank      : Natural := 0;
       Dims      : Dim_Array := [others => 0];
+      Slots     : Natural;
+      Need      : Natural;
       D_Class   : Unsigned_8 := 16#FF#;
       D_Size    : Natural := 0;
       D_BE      : Boolean := False;
@@ -142,8 +146,10 @@ package body Hd5_Spot.Dataset is
          Data_Size   => 0);
       Error := Bad_Version;
 
-      --  Object header v1 prefix: version(1) reserved(1)
-      --  msg_count(2) obj_refcount(4) header_size(4).
+      --  Object header v1 prefix is 16 bytes: version(1)
+      --  reserved(1) msg_count(2) refcount(4) header_size(4)
+      --  reserved(4). Messages are 8-byte aligned; the stored size
+      --  already includes body padding to a multiple of eight.
       if Buf (Hdr_Pos) /= 1 then
          return;
       end if;
@@ -156,10 +162,10 @@ package body Hd5_Spot.Dataset is
          return;
       end if;
 
-      P := Hdr_Pos + 12;
+      P := Hdr_Pos + 16;
       for M in 1 .. 64 loop
-         pragma Loop_Invariant (P >= Hdr_Pos + 12);
-         pragma Loop_Invariant (P <= Hdr_Pos + 12 + 135 * (M - 1));
+         pragma Loop_Invariant (P >= Hdr_Pos + 16);
+         pragma Loop_Invariant (P <= Hdr_Pos + 16 + 135 * (M - 1));
          exit when M > Natural (Msg_Count);
          --  Message header: type(2) size(2) flags(1) reserved(3).
          --  Two-stage bound: 8 bytes for the header, then the whole
@@ -185,24 +191,32 @@ package body Hd5_Spot.Dataset is
          end if;
 
          if M_Type = Msg_Dataspace then
-            --  v1: ver(1) ndims(1) flags(1) res(5) then 4-byte dims.
+            --  v1: ver(1) ndims(1) flags(1) res(5) then S_Len-sized
+            --  dims (all current, then all maxima). Permutation
+            --  indices change element order: Unsupported.
             if M_Size >= 8 and then Buf (P + 8) = 1 then
                Rank := Natural (Buf (P + 9));
                if Rank in 1 .. Max_Dims
-                 and then M_Size >= 8 + 8 * Unsigned_16 (Rank)
+                 and then (Buf (P + 10) and 16#02#) = 0
                then
-                  for D in 1 .. Max_Dims loop
-                     exit when D > Rank;
-                     declare
-                        Off : constant Natural := 16 + (D - 1) * 8;
-                        Q   : constant Buffer_Index :=
-                          P + Buffer_Index (Off);
-                     begin
-                        Dims (D) :=
-                          Unsigned_64 (Get_U32_LE (Buf, Q));
-                     end;
-                  end loop;
-                  Have_Space := True;
+                  Slots :=
+                    Rank * (if (Buf (P + 10) and 16#01#) /= 0 then 2
+                            else 1);
+                  Need := 8 + Slots * S_Len;
+                  if Natural (M_Size) >= Need then
+                     for D in 1 .. Max_Dims loop
+                        exit when D > Rank;
+                        declare
+                           Off : constant Natural := 16 + (D - 1) * S_Len;
+                           Q   : constant Buffer_Index :=
+                             P + Buffer_Index (Off);
+                        begin
+                           Dims (D) :=
+                             Get_Offset_LE (Buf, Q, S_Len);
+                        end;
+                     end loop;
+                     Have_Space := True;
+                  end if;
                end if;
             end if;
          elsif M_Type = Msg_Datatype then
@@ -226,13 +240,14 @@ package body Hd5_Spot.Dataset is
                end if;
             end if;
          elsif M_Type = Msg_Data_Layout then
-            --  v3/v4 contiguous: ver(1) ndims(1) class(1) res(1)
-            --  then the first data address. Minimum body is 12.
-            --  class byte at body+2; address is the first offset.
-            if M_Size >= 12
-              and then Buf (P + 10) = Layout_Contiguous
+            --  v3/v4 contiguous: version(1), class(1), then the data
+            --  address (offset-sized) and size (length-sized).
+            --  class byte at body+1; address is the first offset.
+            if Natural (M_Size) >= 2 + S_Off
+              and then (Buf (P + 8) = 3 or else Buf (P + 8) = 4)
+              and then Buf (P + 9) = Layout_Contiguous
             then
-               Data_Addr := Get_U64_LE (Buf, P + 12);
+               Data_Addr := Get_Offset_LE (Buf, P + 10, S_Off);
                --  Contiguous size = product of dims * elem size,
                --  computed by the caller-visible view below.
                Have_Data := True;

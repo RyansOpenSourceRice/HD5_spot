@@ -10,11 +10,12 @@ full HDF5 reader/writer in Ada with SPARK assurance. The starting point
 is SPARK Silver plus tests — not the end state.
 
 > **Early-build notice.** This repository is under active construction.
-> Phase 1 reads a subset only: superblock versions 0/2/3 plus contiguous,
-> little-endian integer/float datasets through a streaming API. Chunked,
-> compressed, compact, and attribute-heavy files are reported as
-> `Unsupported`, never misread. Writing is not implemented yet. See
-> `ROADMAP.md` for what works, what does not, and what is planned.
+> It reads a subset: superblock versions 0/2/3, contiguous little-endian
+> integer/float datasets, and old-style groups (B-tree v1, SNOD, local
+> heap), through a streaming API. Chunked, compressed, compact, filtered,
+> and attribute-heavy files are reported as `Unsupported`, never misread.
+> Writing is not implemented yet. See `ROADMAP.md` for what works, what
+> does not, and what is planned.
 
 ## Why this shape
 
@@ -26,15 +27,20 @@ is SPARK Silver plus tests — not the end state.
   `Ada.Streams.Stream_IO` backend. Linux x86_64 is the baseline;
   anything with a 64-bit Ada toolchain is expected to work.
 - **C-callable.** `Hd5_Spot.C_API` exports `hd5_open`, `hd5_close`,
-  `hd5_read_at`, and `hd5_superblock` with a stable error-code ABI, so
-  C programs can call the library without an Ada toolchain.
+  `hd5_read_at`, `hd5_superblock`, `hd5_list_names`, and
+  `hd5_last_error` with a stable error-code ABI (`include/hd5_spot.h`),
+  so C programs can call the library without an Ada toolchain. Static
+  linking requires the standard `adainit`/`adafinal` pair around use
+  (see `tests/e2e_c_smoke.c`).
 
 ## Layout
 
 ```text
-src/        library (Hd5_Spot + Superblock/Dataset/Stream_File/Writer/C_API)
-tests/      AUnit suites (Superblock, Streaming) + text runner (tests.gpr)
-examples/   open_info / read_chunk / stream_sum (examples.gpr)
+src/        library (Hd5_Spot + Superblock/Dataset/Symbol/Groups/Stream_File/Writer/C_API)
+include/    public C header (hd5_spot.h)
+tests/      AUnit suites (Superblock, Streaming, Symbol) + runner (tests.gpr),
+            E2E oracle (e2e_oracle.sh) + C smoke (c_smoke.gpr)
+examples/   open_info / read_chunk / stream_sum / list_group / read_dataset
 ```
 
 ## Build / test / prove
@@ -43,6 +49,7 @@ examples/   open_info / read_chunk / stream_sum (examples.gpr)
 alr build
 alr test
 alr exec -- gprbuild -P examples/examples.gpr
+alr exec -- ./tests/e2e_oracle.sh   # needs h5import h5dump h5ls
 alr exec -- gnatprove -P hd5_spot.gpr --mode=silver --level=2 --checks-as-errors=on
 ```
 

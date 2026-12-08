@@ -45,8 +45,20 @@ pref:Writer a pref:Component ;
     rdfs:label "Writer (stubbed until v0.4.0)" ;
     pref:state "planned" .
 
+pref:SymbolParse a pref:Component ;
+    rdfs:label "Symbol parsers (message, B-tree v1, SNOD, heap)" ;
+    pref:state "complete" .
+
 pref:GroupTraversal a pref:Component ;
-    rdfs:label "Group traversal + attributes (v0.3.0)" ;
+    rdfs:label "Groups orchestration + path resolution + C list" ;
+    pref:state "complete" .
+
+pref:E2EOracle a pref:Component ;
+    rdfs:label "E2E oracle (h5import fixtures, h5dump diff, C smoke)" ;
+    pref:state "complete" .
+
+pref:Attributes a pref:Component ;
+    rdfs:label "Attribute reads (v0.4.0)" ;
     pref:state "planned" .
 
 pref:M_V010 a pref:Milestone ;
@@ -58,7 +70,11 @@ pref:M_V020 a pref:Milestone ;
     pref:status "complete" .
 
 pref:M_V030 a pref:Milestone ;
-    rdfs:label "v0.3.0 group traversal + E2E oracle" ;
+    rdfs:label "v0.3.0 groups + E2E oracle" ;
+    pref:status "complete" .
+
+pref:M_V040 a pref:Milestone ;
+    rdfs:label "v0.4.0 attribute reads" ;
     pref:status "not-started" .
 
 pref:D_StreamingFirst a pref:Decision ;

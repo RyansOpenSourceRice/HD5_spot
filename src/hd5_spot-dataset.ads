@@ -38,19 +38,27 @@ package Hd5_Spot.Dataset is
    with Inline;
 
    --  Walk the messages of one version-1 object header held in Buf.
-   --  Hdr_Pos points at the header version byte. Only contiguous
-   --  layouts of LE integer/float datasets are accepted; anything
-   --  else yields Unsupported (never a raise, never a misread).
-   --  The Buf'Last bound keeps every cursor step provably inside
-   --  Buffer_Index (header chunks are kilobytes in practice).
+   --  Hdr_Pos points at the header version byte (16-byte prefix:
+   --  version, reserved, count, refcount, size, reserved). Only
+   --  contiguous layouts of LE integer/float datasets are accepted;
+   --  anything else yields Unsupported (never a raise, never a misread).
+   --  Dataspace dimensions are length-sized (all current sizes, then
+   --  all maxima when the flag is set); permutation indices are
+   --  Unsupported. The chunk should span the header block; the walk
+   --  stops with Truncated if a message is not fully inside.
+   --  Messages above 120 bytes are Unsupported (rank ~6 ceiling).
    procedure Locate
      (Buf     : Byte_Buffer;
       Hdr_Pos : Buffer_Index;
+      S_Off   : Natural;
+      S_Len   : Natural;
       View    : out Dataset_View;
       Error   : out Error_Kind)
    with
-     Pre => Hdr_Pos >= Buf'First
-       and then Hdr_Pos + 127 <= Buf'Last + 1
+     Pre => S_Off in 2 | 4 | 8
+       and then S_Len in 2 | 4 | 8
+       and then Hdr_Pos >= Buf'First
+       and then Hdr_Pos + 23 <= Buf'Last + 1
        and then Buf'Last <= Buffer_Index'Last - 16_384;
 
    --  Streaming plan: split [Offset, Offset + Size) into caller-sized

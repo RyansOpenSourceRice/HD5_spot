@@ -40,10 +40,13 @@ package body Hd5_Spot.Superblock is
       end if;
 
       if V = 0 then
-         --  v0: sizes at +13/+14, then base/eof/root after flags.
+         --  v0: sizes at +13/+14; then base, free-space, eof, driver,
+         --  then the root-group *symbol table entry* (name, header,
+         --  cache, reserved, scratch). The header address we need is
+         --  the entry's second field.
          --  Layout: sig(8) ver(9) fssv(10) rsv(11) res(12) shv(13)
          --  so(14) sl(15) res(16) leafK(17..18) intK(19..20)
-         --  flags(21..24) base(25..) ext eof drv root.
+         --  flags(21..24) base(25..) free eof drv root-entry.
          S_Off := Natural (Buf (Pos + 13));
          S_Len := Natural (Buf (Pos + 14));
          if S_Off /= 2 and then S_Off /= 4 and then S_Off /= 8 then
@@ -55,12 +58,16 @@ package body Hd5_Spot.Superblock is
          --  First address starts at Pos + 24 (0-based 24 => +24).
          P := Pos + 24;
          Base := Get_Offset_LE (Buf, P, S_Off);
+         --  Global free-space index address (always undefined in
+         --  v0/v1 files; skipped).
          P := P + Buffer_Index (S_Off);
-         --  Extension address (skipped).
          P := P + Buffer_Index (S_Off);
          Eof := Get_Offset_LE (Buf, P, S_Off);
          P := P + Buffer_Index (S_Off);
          --  Driver information block address (skipped).
+         P := P + Buffer_Index (S_Off);
+         --  Root symbol table entry: skip the link-name offset, keep
+         --  the object header address.
          P := P + Buffer_Index (S_Off);
          Root := Get_Offset_LE (Buf, P, S_Off);
       else

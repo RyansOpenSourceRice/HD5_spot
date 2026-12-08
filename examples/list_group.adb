@@ -1,0 +1,68 @@
+--  Copyright 2026 Ryan
+--  SPDX-License-Identifier: Apache-2.0
+--
+--  list_group: print the link names of a group (one per line).
+--  Usage: list_group <file> <group-path>
+--  Path "/" is the root group.
+
+with Ada.Command_Line; use Ada.Command_Line;
+with Ada.Text_IO; use Ada.Text_IO;
+with Hd5_Spot; use Hd5_Spot;
+with Hd5_Spot.Superblock; use Hd5_Spot.Superblock;
+with Hd5_Spot.Stream_File;
+with Hd5_Spot.Groups; use Hd5_Spot.Groups;
+
+procedure List_Group is
+   H     : Hd5_Spot.Stream_File.Handle;
+   Error : Error_Kind;
+   Head  : Byte_Buffer (1 .. 512) := [others => 0];
+   Super : Superblock_View;
+   Addr  : File_Offset;
+   Links : Link_Array;
+   Count : Natural;
+begin
+   if Argument_Count /= 2 then
+      Put_Line (Standard_Error, "usage: list_group <file> <group-path>");
+      Set_Exit_Status (Failure);
+      return;
+   end if;
+   Hd5_Spot.Stream_File.Open_Read (Argument (1), H, Error);
+   if Error /= None then
+      Put_Line (Standard_Error, "open failed: " & Error'Image);
+      Set_Exit_Status (Failure);
+      return;
+   end if;
+   Hd5_Spot.Stream_File.Read_At (H, 0, Head, Error);
+   if Error /= None then
+      Put_Line (Standard_Error, "read failed: " & Error'Image);
+      Set_Exit_Status (Failure);
+      return;
+   end if;
+   Parse (Head, Head'First, Super, Error);
+   if Error /= None then
+      Put_Line (Standard_Error, "superblock: " & Error'Image);
+      Set_Exit_Status (Failure);
+      return;
+   end if;
+   Resolve_Path
+     (H, Super.Root_Header_Address,
+      Super.Size_Of_Offsets, Super.Size_Of_Lengths,
+      Argument (2), Addr, Error);
+   if Error /= None then
+      Put_Line (Standard_Error, "resolve failed: " & Error'Image);
+      Set_Exit_Status (Failure);
+      return;
+   end if;
+   Hd5_Spot.Groups.List_Group (H, Addr,
+     Super.Size_Of_Offsets, Super.Size_Of_Lengths,
+     Links, Count, Error);
+   Hd5_Spot.Stream_File.Close (H);
+   if Error /= None then
+      Put_Line (Standard_Error, "list failed: " & Error'Image);
+      Set_Exit_Status (Failure);
+      return;
+   end if;
+   for I in 1 .. Count loop
+      Put_Line (Links (I).Name (1 .. Links (I).Len));
+   end loop;
+end List_Group;
