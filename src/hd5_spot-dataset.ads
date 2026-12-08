@@ -1,11 +1,13 @@
 --  Copyright 2026 Ryan
 --  SPDX-License-Identifier: Apache-2.0
 --
---  Dataset locator, Phase 1: walks a version-1 object header chunk,
---  extracts the dataspace (dimensions), datatype (class/size/order)
---  and data-layout (contiguous address/size) messages, and plans the
---  streaming reads that fetch the raw elements. Chunked, compact and
---  filtered layouts report Unsupported (see SPECIFICATION).
+--  Dataset locator: walks a version-1 object header chunk, extracts
+--  the dataspace (dimensions), datatype (class/size/order) and
+--  data-layout messages, and plans the streaming reads that fetch the
+--  raw elements. Contiguous layouts resolve directly; single-chunk
+--  unfiltered chunked layouts (v3, B-tree v1) resolve via
+--  Parse_Single_Chunk_Node. Multi-chunk, compact and filtered layouts
+--  report Unsupported (see SPECIFICATION).
 
 pragma SPARK_Mode (On);
 
@@ -28,6 +30,9 @@ package Hd5_Spot.Dataset is
       Datatype    : Datatype_Info;
       Data_Offset : File_Offset;
       Data_Size   : Unsigned_64;
+      Is_Chunked  : Boolean;
+      Chunk_Btree : File_Offset;
+      Chunk_Dims  : Dim_Array;
    end record;
 
    function Valid_Datatype (D : Datatype_Info) return Boolean is
@@ -39,9 +44,13 @@ package Hd5_Spot.Dataset is
 
    --  Walk the messages of one version-1 object header held in Buf.
    --  Hdr_Pos points at the header version byte (16-byte prefix:
-   --  version, reserved, count, refcount, size, reserved). Only
-   --  contiguous layouts of LE integer/float datasets are accepted;
-   --  anything else yields Unsupported (never a raise, never a misread).
+   --  version, reserved, count, refcount, size, reserved). Contiguous
+   --  layouts of LE integer/float datasets resolve directly; chunked v3
+   --  layouts with chunk dims equal to the dataset dims set Is_Chunked
+   --  with Chunk_Btree/Chunk_Dims for a later B-tree read (Data_Offset
+   --  stays 0 until Resolve). Anything else yields Unsupported (never
+   --  a raise, never a misread). Filter pipeline messages force
+   --  Unsupported.
    --  Dataspace dimensions are length-sized (all current sizes, then
    --  all maxima when the flag is set); permutation indices are
    --  Unsupported. The chunk should span the header block; the walk
@@ -59,6 +68,27 @@ package Hd5_Spot.Dataset is
        and then S_Len in 2 | 4 | 8
        and then Hdr_Pos >= Buf'First
        and then Hdr_Pos + 23 <= Buf'Last + 1
+       and then Buf'Last <= Buffer_Index'Last - 16_384;
+
+   --  Parse one version-1 chunk B-tree node (type 1, level 0) held
+   --  in Buf at Node_Pos. Accepts exactly one used entry with filter
+   --  mask zero, all-zero chunk offsets, chunk byte size equal to
+   --  Total_Size, and a zero-sized terminator key; returns the single
+   --  chunk data address. Multi-entry nodes, filtered chunks, and
+   --  short buffers yield Unsupported/Truncated (never a misread).
+   procedure Parse_Single_Chunk_Node
+     (Buf        : Byte_Buffer;
+      Node_Pos   : Buffer_Index;
+      S_Off      : Natural;
+      Rank       : Natural;
+      Total_Size : Unsigned_64;
+      Data_Addr  : out File_Offset;
+      Error      : out Error_Kind)
+   with
+     Pre => S_Off in 2 | 4 | 8
+       and then Rank in 1 .. Max_Dims
+       and then Node_Pos >= Buf'First
+       and then Node_Pos + 191 <= Buf'Last
        and then Buf'Last <= Buffer_Index'Last - 16_384;
 
    --  Streaming plan: split [Offset, Offset + Size) into caller-sized

@@ -86,7 +86,11 @@ pref:M_V050 a pref:Milestone ;
     pref:status "complete" .
 
 pref:M_V060 a pref:Milestone ;
-    rdfs:label "v0.6.0 chunked reads" ;
+    rdfs:label "v0.6.0 single-chunk reads" ;
+    pref:status "complete" .
+
+pref:M_V061 a pref:Milestone ;
+    rdfs:label "v0.6.1 multi-chunk reads and filters" ;
     pref:status "not-started" .
 
 pref:M_V070 a pref:Milestone ;

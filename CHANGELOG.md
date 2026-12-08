@@ -5,6 +5,18 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-08
+
+### Added
+
+- Single-chunk reads: chunked v3 layouts with chunk dims equal to
+  the dataset dims resolve through the v1 chunk B-tree
+  (`Dataset.Parse_Single_Chunk_Node`, `Groups.Resolve_Single_Chunk`);
+  multi-chunk and filtered datasets report `Unsupported`.
+  `Groups.Read_Header` drops NIL padding so modern headers parse.
+- AUnit `Chunked` suite (4 routines, 42 total); E2E single-chunk
+  round trip against h5py plus multi-chunk refusal (24/24).
+
 ## [0.5.0] - 2026-12-08
 
 ### Added

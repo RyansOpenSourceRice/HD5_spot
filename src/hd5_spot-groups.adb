@@ -171,6 +171,10 @@ package body Hd5_Spot.Groups is
                            Q_Len (Q_N) := Natural (Len);
                         end if;
                      end;
+                  elsif T = 16#0000# then
+                     --  NIL padding carries no info; drop it so the
+                     --  parser never sees large pad messages.
+                     null;
                   else
                      if Msg_N = 64 then
                         Error := Unsupported;
@@ -660,6 +664,42 @@ package body Hd5_Spot.Groups is
       Len := D_Len;
       Error := None;
    end Read_Attribute;
+
+   procedure Resolve_Single_Chunk
+     (H         : Stream_File.Handle;
+      View      : Dataset.Dataset_View;
+      S_Off     : Natural;
+      Data_Addr : out File_Offset;
+      Error     : out Error_Kind)
+   is
+      Node : Byte_Buffer (1 .. 512) := [others => 0];
+      E    : Error_Kind;
+   begin
+      Data_Addr := 0;
+      Error := Bad_Layout;
+      if not View.Is_Chunked then
+         return;
+      end if;
+      if not Valid_Sizes (S_Off, 8) then
+         Error := Bad_Version;
+         return;
+      end if;
+      if View.Rank not in 1 .. Dataset.Max_Dims
+        or else View.Data_Size = 0
+      then
+         Error := Unsupported;
+         return;
+      end if;
+      Stream_File.Read_At (H, View.Chunk_Btree, Node, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Dataset.Parse_Single_Chunk_Node
+        (Node, Node'First, S_Off, View.Rank,
+         View.Data_Size, Data_Addr, E);
+      Error := E;
+   end Resolve_Single_Chunk;
 
    procedure Create_Dataset_File
      (Path    : String;

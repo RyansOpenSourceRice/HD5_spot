@@ -2,7 +2,7 @@
 # Copyright 2026 Ryan
 # SPDX-License-Identifier: Apache-2.0
 #
-# End-to-end oracle for hd5_spot v0.5.0: build fixtures with h5import
+# End-to-end oracle for hd5_spot v0.6.0: build fixtures with h5import
 # and h5py, then check list_group / read_dataset / list_attrs /
 # read_attr against h5ls / h5dump.
 # Needs: h5import h5dump h5ls alr gprbuild gcc-able toolchain,
@@ -245,6 +245,36 @@ if command -v python3 >/dev/null 2>&1; then
   fi
 else
   echo "skip: python3 absent, write oracle skipped"
+fi
+
+# 8. chunked reads: single-chunk resolves, multi-chunk refuses.
+if command -v python3 >/dev/null 2>&1; then
+  python3 - <<PY >/dev/null
+import h5py
+import numpy as np
+with h5py.File("$TMP/chunk1.h5", 'w', libver='earliest') as f:
+    d = f.create_dataset('cdata', (4,6), dtype='<i4', chunks=(4,6))
+    d[...] = np.arange(1,25, dtype='<i4').reshape(4,6)
+with h5py.File("$TMP/chunkM.h5", 'w', libver='earliest') as f:
+    d = f.create_dataset('cdata', (8,8), dtype='<i4', chunks=(4,4))
+    d[...] = np.arange(64, dtype='<i4').reshape(8,8)
+PY
+  "$BIN/read_dataset" "$TMP/chunk1.h5" /cdata > "$TMP/got_chunk1.bin" || {
+    no "single-chunk read runs"
+  }
+  python3 -c "import struct,sys; sys.stdout.buffer.write(struct.pack('<24i',*range(1,25)))" > "$TMP/want_chunk1.bin"
+  if cmp -s "$TMP/got_chunk1.bin" "$TMP/want_chunk1.bin"; then
+    ok "single-chunk bytes match"
+  else
+    no "single-chunk bytes match"
+  fi
+  if "$BIN/read_dataset" "$TMP/chunkM.h5" /cdata 2>&1 | grep -q UNSUPPORTED; then
+    ok "multi-chunk refused"
+  else
+    no "multi-chunk refused"
+  fi
+else
+  echo "skip: python3 absent, chunked oracle skipped"
 fi
 
 echo "e2e: $pass passed, $fail failed"
