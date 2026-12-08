@@ -3,7 +3,7 @@
 --
 --  read_dataset: stream a dataset's raw elements to stdout.
 --  Usage: read_dataset <file> </dataset-path> > out.bin
---  Only contiguous little-endian integer/float datasets (Phase 1).
+--  Contiguous and single-chunk little-endian integer/float datasets.
 
 with Ada.Command_Line; use Ada.Command_Line;
 with Ada.Text_IO; use Ada.Text_IO;
@@ -79,6 +79,21 @@ begin
       Put_Line (Standard_Error, "dataset: " & Error'Image);
       Set_Exit_Status (Failure);
       return;
+   end if;
+   if View.Is_Chunked then
+      declare
+         Chunk_Addr : File_Offset;
+      begin
+         Hd5_Spot.Groups.Resolve_Single_Chunk
+           (H, View, Super.Size_Of_Offsets, Chunk_Addr, Error);
+         if Error /= None then
+            Put_Line (Standard_Error, "dataset: " & Error'Image);
+            Hd5_Spot.Stream_File.Close (H);
+            Set_Exit_Status (Failure);
+            return;
+         end if;
+         View.Data_Offset := Chunk_Addr;
+      end;
    end if;
    Out_S := Ada.Text_IO.Text_Streams.Stream (Standard_Output);
    Cur := Start_Reads (View.Data_Offset, View.Data_Size);

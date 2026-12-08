@@ -108,6 +108,18 @@ package Hd5_Spot.Groups is
       Len         : out Natural;
       Error       : out Error_Kind);
 
+   --  Resolve one single-chunk dataset: read the chunk B-tree v1
+   --  node at View.Chunk_Btree and return the sole chunk data
+   --  address. Multi-chunk, filtered, and truncated nodes are
+   --  Unsupported/Truncated/Io_Error (never a misread). View must
+   --  have Is_Chunked set by Dataset.Locate.
+   procedure Resolve_Single_Chunk
+     (H         : Stream_File.Handle;
+      View      : Dataset.Dataset_View;
+      S_Off     : Natural;
+      Data_Addr : out File_Offset;
+      Error     : out Error_Kind);
+
    --  Create a new single-dataset file: v2 superblock, root group
    --  with one link (Name, no slashes), contiguous dataset, then
    --  the value bytes streamed from Data. Rank is 1 .. 8, Dims holds

@@ -34,7 +34,10 @@ package body Hd5_Spot.Dataset is
          Datatype    =>
            (Class_Code => 16#FF#, Elem_Size => 1, Big_Endian => True),
          Data_Offset => 0,
-         Data_Size   => 0);
+         Data_Size   => 0,
+         Is_Chunked  => False,
+         Chunk_Btree => 0,
+         Chunk_Dims  => [others => 0]);
       Error := Unsupported;
 
       if D_BE then
@@ -68,9 +71,185 @@ package body Hd5_Spot.Dataset is
            (Class_Code => D_Class, Elem_Size => D_Size,
             Big_Endian => False),
          Data_Offset => Data_Addr,
-         Data_Size   => Data_Len);
+         Data_Size   => Data_Len,
+         Is_Chunked  => False,
+         Chunk_Btree => 0,
+         Chunk_Dims  => [others => 0]);
       Error := None;
    end Finish_Locate;
+
+   --  Chunked single-chunk validation: chunk dims must equal the
+   --  dataset dims exactly and the trailing layout dim must equal
+   --  the element size. Multi-chunk shapes refuse here with
+   --  Unsupported (no I/O, never a misread).
+   procedure Finish_Chunked_Locate
+     (Rank       : Natural;
+      Dims       : Dim_Array;
+      D_Class    : Unsigned_8;
+      D_Size     : Natural;
+      D_BE       : Boolean;
+      Btree_Addr : Unsigned_64;
+      Dim_Count  : Natural;
+      C_Dims     : Dim_Array;
+      C_Elem     : Natural;
+      View       : out Dataset_View;
+      Error      : out Error_Kind)
+   is
+      Total    : Unsigned_64 := 1;
+      Data_Len : Unsigned_64;
+   begin
+      View :=
+        (Rank        => 0,
+         Dims        => [others => 0],
+         Total_Elems => 0,
+         Datatype    =>
+           (Class_Code => 16#FF#, Elem_Size => 1, Big_Endian => True),
+         Data_Offset => 0,
+         Data_Size   => 0,
+         Is_Chunked  => False,
+         Chunk_Btree => 0,
+         Chunk_Dims  => [others => 0]);
+      Error := Unsupported;
+
+      if D_BE then
+         return;
+      end if;
+      if Rank not in 1 .. Max_Dims then
+         return;
+      end if;
+      if Dim_Count /= Rank + 1 then
+         return;
+      end if;
+      if C_Elem /= D_Size then
+         return;
+      end if;
+      for D in 1 .. Max_Dims loop
+         exit when D > Rank;
+         if Dims (D) = 0 or else C_Dims (D) /= Dims (D) then
+            return;
+         end if;
+         if Total > Unsigned_64'Last / Dims (D) then
+            return;
+         end if;
+         Total := Total * Dims (D);
+      end loop;
+
+      if Total > Unsigned_64'Last / Unsigned_64 (D_Size) then
+         return;
+      end if;
+      Data_Len := Total * Unsigned_64 (D_Size);
+
+      View :=
+        (Rank        => Rank,
+         Dims        => Dims,
+         Total_Elems => Total,
+         Datatype    =>
+           (Class_Code => D_Class, Elem_Size => D_Size,
+            Big_Endian => False),
+         Data_Offset => 0,
+         Data_Size   => Data_Len,
+         Is_Chunked  => True,
+         Chunk_Btree => Btree_Addr,
+         Chunk_Dims  => C_Dims);
+      Error := None;
+   end Finish_Chunked_Locate;
+
+   procedure Parse_Single_Chunk_Node
+     (Buf        : Byte_Buffer;
+      Node_Pos   : Buffer_Index;
+      S_Off      : Natural;
+      Rank       : Natural;
+      Total_Size : Unsigned_64;
+      Data_Addr  : out File_Offset;
+      Error      : out Error_Kind)
+   is
+      Used       : Unsigned_16;
+      Key_Size   : Natural;
+      P          : Buffer_Index;
+      C_Size     : Unsigned_32;
+      F_Mask     : Unsigned_32;
+      Off        : Unsigned_64;
+      Child      : Unsigned_64;
+      Term_Size  : Unsigned_32;
+      Undefined  : Unsigned_64;
+   begin
+      Data_Addr := 0;
+      Error := Unsupported;
+
+      if S_Off /= 2 and then S_Off /= 4 and then S_Off /= 8 then
+         return;
+      end if;
+      if Rank not in 1 .. Max_Dims then
+         return;
+      end if;
+      if Total_Size = 0 or else Total_Size > Unsigned_64 (Unsigned_32'Last) then
+         return;
+      end if;
+
+      --  Header: TREE, type 1 (chunked), level 0, used 1.
+      if Buf (Node_Pos) /= Character'Pos ('T')
+        or else Buf (Node_Pos + 1) /= Character'Pos ('R')
+        or else Buf (Node_Pos + 2) /= Character'Pos ('E')
+        or else Buf (Node_Pos + 3) /= Character'Pos ('E')
+      then
+         return;
+      end if;
+      if Buf (Node_Pos + 4) /= 1 or else Buf (Node_Pos + 5) /= 0 then
+         return;
+      end if;
+      Used := Get_U16_LE (Buf, Node_Pos + 6);
+      if Used /= 1 then
+         return;
+      end if;
+
+      --  Key0: size(4) mask(4) offsets((Rank+1)*8), then child(S_Off).
+      Key_Size := 8 + (Rank + 1) * 8;
+      P := Node_Pos + 24;
+      C_Size := Get_U32_LE (Buf, P);
+      if Unsigned_64 (C_Size) /= Total_Size then
+         return;
+      end if;
+      F_Mask := Get_U32_LE (Buf, P + 4);
+      if F_Mask /= 0 then
+         return;
+      end if;
+      declare
+         Q : Buffer_Index := P + 8;
+      begin
+         for I in 0 .. 8 loop
+            exit when I > Rank;
+            Off := Get_U64_LE (Buf, Q);
+            if Off /= 0 then
+               return;
+            end if;
+            Q := Q + 8;
+         end loop;
+      end;
+      Child := Get_Offset_LE (Buf, P + Buffer_Index (Key_Size), S_Off);
+      if S_Off = 8 then
+         Undefined := Unsigned_64'Last;
+      elsif S_Off = 4 then
+         Undefined := 16#FFFF_FFFF#;
+      else
+         Undefined := 16#FFFF#;
+      end if;
+      if Child = Undefined then
+         return;
+      end if;
+      if Total_Size > Unsigned_64'Last - Child then
+         Error := Bad_Offset;
+         return;
+      end if;
+      --  Terminator Key1 must have size 0 (proves single entry).
+      Term_Size :=
+        Get_U32_LE (Buf, P + Buffer_Index (Key_Size + S_Off));
+      if Term_Size /= 0 then
+         return;
+      end if;
+
+      Data_Addr := Child;
+      Error := None;
+   end Parse_Single_Chunk_Node;
 
    procedure Next_Segment
      (Cur     : in out Read_Cursor;
@@ -135,6 +314,12 @@ package body Hd5_Spot.Dataset is
       Have_Type  : Boolean := False;
       Have_Data  : Boolean := False;
       Data_Addr : Unsigned_64 := 0;
+      Have_Chunked : Boolean := False;
+      Has_Filter   : Boolean := False;
+      Chunk_Btree  : Unsigned_64 := 0;
+      Dim_Count    : Natural := 0;
+      C_Dims       : Dim_Array := [others => 0];
+      C_Elem       : Natural := 0;
    begin
       View :=
         (Rank        => 0,
@@ -143,7 +328,10 @@ package body Hd5_Spot.Dataset is
          Datatype    =>
            (Class_Code => 16#FF#, Elem_Size => 1, Big_Endian => True),
          Data_Offset => 0,
-         Data_Size   => 0);
+         Data_Size   => 0,
+         Is_Chunked  => False,
+         Chunk_Btree => 0,
+         Chunk_Dims  => [others => 0]);
       Error := Bad_Version;
 
       --  Object header v1 prefix is 16 bytes: version(1)
@@ -251,7 +439,63 @@ package body Hd5_Spot.Dataset is
                --  Contiguous size = product of dims * elem size,
                --  computed by the caller-visible view below.
                Have_Data := True;
+            elsif M_Size >= 3
+              and then Buf (P + 8) = 3
+              and then Buf (P + 9) = Layout_Chunked
+            then
+               --  v3 chunked: ver(1) class(1) dim(1) btree(S_Off)
+               --  then dim*U32 dims (chunk dims, last is elem size).
+               declare
+                  DC : constant Natural := Natural (Buf (P + 10));
+               begin
+                  if DC in 2 .. 9
+                    and then Natural (M_Size) >= 3 + S_Off + DC * 4
+                  then
+                     Chunk_Btree := Get_Offset_LE (Buf, P + 11, S_Off);
+                     Dim_Count := DC;
+                     C_Elem := 0;
+                     for I in 1 .. 8 loop
+                        exit when I > DC;
+                        declare
+                           Off : constant Natural :=
+                             11 + S_Off + (I - 1) * 4;
+                           Raw : constant Unsigned_32 :=
+                             Get_U32_LE (Buf, P + Buffer_Index (Off));
+                        begin
+                           if Raw > Unsigned_32 (Natural'Last) then
+                              Dim_Count := 0;
+                              exit;
+                           end if;
+                           if I < DC then
+                              C_Dims (I) := Unsigned_64 (Raw);
+                           else
+                              C_Elem := Natural (Raw);
+                           end if;
+                        end;
+                     end loop;
+                     --  Rank 8 needs the 9th dim (elem size) separately.
+                     if DC = 9 and then Dim_Count = 9 then
+                        declare
+                           Raw9 : constant Unsigned_32 :=
+                             Get_U32_LE
+                               (Buf,
+                                P + Buffer_Index (11 + S_Off + 8 * 4));
+                        begin
+                           if Raw9 > Unsigned_32 (Natural'Last) then
+                              Dim_Count := 0;
+                           else
+                              C_Elem := Natural (Raw9);
+                           end if;
+                        end;
+                     end if;
+                     if Dim_Count in 2 .. 9 then
+                        Have_Chunked := True;
+                     end if;
+                  end if;
+               end;
             end if;
+         elsif M_Type = Msg_Filter_Pipeline then
+            Has_Filter := True;
          elsif M_Type = Msg_Continuation then
             --  Phase 1 stores the whole header in one chunk.
             Error := Unsupported;
@@ -269,7 +513,14 @@ package body Hd5_Spot.Dataset is
          end;
       end loop;
 
-      if not (Have_Space and then Have_Type and then Have_Data) then
+      if Has_Filter then
+         Error := Unsupported;
+         return;
+      end if;
+
+      if not (Have_Space and then Have_Type
+              and then (Have_Data xor Have_Chunked))
+      then
          Error := Unsupported;
          return;
       end if;
@@ -288,8 +539,14 @@ package body Hd5_Spot.Dataset is
          return;
       end if;
 
-      Finish_Locate
-        (Rank, Dims, D_Class, D_Size, D_BE, Data_Addr, View, Error);
+      if Have_Chunked then
+         Finish_Chunked_Locate
+           (Rank, Dims, D_Class, D_Size, D_BE,
+            Chunk_Btree, Dim_Count, C_Dims, C_Elem, View, Error);
+      else
+         Finish_Locate
+           (Rank, Dims, D_Class, D_Size, D_BE, Data_Addr, View, Error);
+      end if;
    end Locate;
 
 end Hd5_Spot.Dataset;

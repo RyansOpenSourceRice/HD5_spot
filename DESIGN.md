@@ -1,4 +1,4 @@
-# DESIGN — hd5_spot v0.5.0
+# DESIGN — hd5_spot v0.6.0
 
 Audience: the next maintainer re-deriving the architecture. `SPECIFICATION.md`
 is the contract; this file is the reasoning. `ROADMAP.md` is the direction.
@@ -163,6 +163,21 @@ The value buffer is caller-owned and capped at 1 MiB in the C call
 future work. Unsigned integers reuse the fixed-point layout with a
 clear order byte — bytes exact, display class signed — rather than
 growing a second encoding path before any reader needs it.
+
+## Why single-chunk reads need no chunk iterator
+
+v0.6.0 resolves only the case where chunk dims equal dataset dims:
+the layout's dimensionality is rank+1 (last dim is the element size),
+the v1 chunk B-tree (node type 1) holds one entry with filter mask
+zero and all-zero offsets, and the child address is the whole dataset.
+A 512-byte B-tree prefix suffices (worst case 192 bytes for rank 8),
+so the resolver never needs the full node size or K value. Multi-chunk
+shapes refuse at layout time when chunk dims differ, or at node time
+when the used count or terminator disagrees — never a misread. Two
+oracle facts made this possible: h5py pads modern headers with a 128-byte
+NIL message (dropped in `Read_Header` normalization so the 120-byte
+parser limit stands), and chunked B-tree keys are always
+size(4)+mask(4)+offsets((D+1)*8) with a zero-sized terminator key.
 
 ## Why attribute fixtures come from h5py
 
