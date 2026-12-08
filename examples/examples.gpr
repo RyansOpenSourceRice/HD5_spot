@@ -21,4 +21,8 @@ project Examples is
         ("-gnat2022", "-gnatwa", "-gnata", "-gnato", "-O2");
    end Compiler;
 
+   package Linker is
+      for Default_Switches ("Ada") use ("-lz");
+   end Linker;
+
 end Examples;

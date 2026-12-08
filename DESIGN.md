@@ -1,4 +1,4 @@
-# DESIGN — hd5_spot v0.6.1
+# DESIGN — hd5_spot v0.6.2
 
 Audience: the next maintainer re-deriving the architecture. `SPECIFICATION.md`
 is the contract; this file is the reasoning. `ROADMAP.md` is the direction.
@@ -204,8 +204,29 @@ computed grid before reading. Rank 1 degenerates to concatenation;
 single-chunk keeps its contiguous fast path (one address, no
 scatter). Two oracle facts carried over: h5import 4x6/2x2 and h5py
 8x8/4x4 both present single-leaf maps with sorted origins, and
-filtered h5py files (gzip) are refused by the pipeline message
-before the map runs.
+filtered h5py files (gzip) were refused by the pipeline message
+before the map ran; v0.6.2 parses them (see below).
+
+## Why shuffle/deflate live in C outside SPARK
+
+v0.6.2 accepts filter pipeline version 1 with shuffle (ID 2) and
+deflate (ID 1) in shuffle-then-deflate order (flags 0/1, empty or
+standard names, deflate level 0..9, shuffle size equal to the
+element size). Anything else — unknown IDs, duplicates, bad order,
+masks — stays Unsupported at locate time, before any I/O. The chunk
+map keeps one logical size plus per-entry stored sizes (stored in
+1..1 MiB, logical capped at 1 MiB for bounded decompression);
+unfiltered maps keep the equality rule. Overlap is checked on
+stored regions since compressed sizes vary.
+
+Decompression is not parsing: `Hd5_Spot.Filters` (SPARK Off) binds
+`src/c_shim/hd5_filters.c` (`uncompress` from zlib, out-of-place
+byte unshuffle). The caller (`read_dataset`) reads each stored
+chunk exactly, inflates then unshuffles into a 1 MiB buffer, and
+emits the row slice — the same order defense as the unfiltered
+scatter. Single-chunk filtered files use the same path (no fast
+path, since stored size differs). Fletcher32 and other filters
+stay Unsupported: h5py fletcher32 fixtures prove the refusal.
 
 ## Why attribute fixtures come from h5py
 

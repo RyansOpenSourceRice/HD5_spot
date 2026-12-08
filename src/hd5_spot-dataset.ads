@@ -4,11 +4,13 @@
 --  Dataset locator: walks a version-1 object header chunk, extracts
 --  the dataspace (dimensions), datatype (class/size/order) and
 --  data-layout messages, and plans the streaming reads that fetch the
---  raw elements. Contiguous layouts resolve directly; unfiltered
---  chunked v3 layouts (B-tree v1, single leaf node, exact division,
---  at most Max_Chunks chunks) resolve via Parse_Chunk_Node (single
---  chunks also via Parse_Single_Chunk_Node). Partial-edge, compact
---  and filtered layouts report Unsupported (see SPECIFICATION).
+--  raw elements. Contiguous layouts resolve directly; chunked v3
+--  layouts (B-tree v1, single leaf node, exact division, at most
+--  Max_Chunks chunks) resolve via Parse_Chunk_Node (single chunks
+--  also via Parse_Single_Chunk_Node). Supported filters are shuffle
+--  and deflate (single or shuffle+deflate, mask zero); partial-edge,
+--  over-cap, compact and other filtered layouts report Unsupported
+--  (see SPECIFICATION).
 
 pragma SPARK_Mode (On);
 
@@ -29,8 +31,9 @@ package Hd5_Spot.Dataset is
    --  unfiltered chunks. Larger chunk counts report Unsupported.
 
    type Chunk_Entry is record
-      Origin : Dim_Array;
-      Addr   : File_Offset;
+      Origin      : Dim_Array;
+      Addr        : File_Offset;
+      Stored_Size : Unsigned_32;
    end record;
 
    type Chunk_Array is
@@ -52,6 +55,9 @@ package Hd5_Spot.Dataset is
       Is_Chunked  : Boolean;
       Chunk_Btree : File_Offset;
       Chunk_Dims  : Dim_Array;
+      Is_Filtered : Boolean;
+      Has_Shuffle : Boolean;
+      Has_Deflate : Boolean;
    end record;
 
    function Valid_Datatype (D : Datatype_Info) return Boolean is
@@ -68,9 +74,10 @@ package Hd5_Spot.Dataset is
    --  layouts with chunk dims dividing the dataset dims exactly (at
    --  most Max_Chunks chunks) set Is_Chunked with
    --  Chunk_Btree/Chunk_Dims for a later B-tree read (Data_Offset
-   --  stays 0 until Resolve). Anything else yields Unsupported (never
-   --  a raise, never a misread). Filter pipeline messages force
-   --  Unsupported.
+   --  stays 0 until Resolve). Filter pipeline messages carrying only
+   --  shuffle and/or deflate set Is_Filtered/Has_Shuffle/Has_Deflate;
+   --  any other filter yields Unsupported (never a raise, never a
+   --  misread).
    --  Dataspace dimensions are length-sized (all current sizes, then
    --  all maxima when the flag is set); permutation indices are
    --  Unsupported. The chunk should span the header block; the walk
@@ -111,15 +118,40 @@ package Hd5_Spot.Dataset is
        and then Node_Pos + 191 <= Buf'Last
        and then Buf'Last <= Buffer_Index'Last - 16_384;
 
+   --  Parse one filter pipeline message body (type 0x000B, version 1)
+   --  at Msg_Pos with body length Msg_Size. Accepts only shuffle
+   --  (ID 2) and deflate (ID 1), in order shuffle then deflate, each
+   --  at most once, flags 0 or 1, names empty or the standard
+   --  "shuffle"/"deflate" NUL strings, deflate level 0 .. 9,
+   --  shuffle element size equal to Elem_Size. Anything else is
+   --  Unsupported (never a misread). Buf must hold the whole header
+   --  chunk; the caller guarantees Msg_Pos + Msg_Size fits.
+   procedure Parse_Filter_Pipeline
+     (Buf         : Byte_Buffer;
+      Msg_Pos     : Buffer_Index;
+      Msg_Size    : Natural;
+      Elem_Size   : Natural;
+      Has_Shuffle : out Boolean;
+      Has_Deflate : out Boolean;
+      Error       : out Error_Kind)
+   with
+     Pre => Elem_Size in 1 | 2 | 4 | 8
+       and then Msg_Pos >= Buf'First
+       and then Msg_Size in 8 .. 120
+       and then Msg_Pos + Buffer_Index (Msg_Size) <= Buf'Last + 1
+       and then Buf'Last <= Buffer_Index'Last - 16_384;
+
    --  Parse one version-1 chunk B-tree leaf node (type 1, level 0)
    --  held in Buf at Node_Pos into a validated chunk map. Accepts 1
    --  .. Max_Chunks entries with filter mask zero, origins aligned to
    --  the chunk grid and inside the dataset dims (last offset zero),
-   --  equal chunk byte sizes matching Chunk_Bytes, defined non-
-   --  overlapping children in sorted order, and a zero-sized
-   --  terminator key. View must have Is_Chunked set by Locate.
-   --  Deeper trees, partial edges, filtered or sparse chunks yield
-   --  Unsupported (never a misread). Buf must hold an 8 KiB node
+   --  defined non-overlapping children in sorted order, and a
+   --  zero-sized terminator key. Unfiltered chunks require stored
+   --  size equal to Chunk_Bytes; filtered chunks (shuffle/deflate)
+   --  store Stored_Size per entry (1 .. Max_Read_Chunk) with logical
+   --  Chunk_Bytes capped at Max_Read_Chunk for bounded decompression.
+   --  Deeper trees, partial edges, skipped/masked or unknown filters
+   --  yield Unsupported (never a misread). Buf must hold an 8 KiB node
    --  prefix (Groups reads that much); the parser runtime-checks
    --  that the Used entries fit.
    procedure Parse_Chunk_Node

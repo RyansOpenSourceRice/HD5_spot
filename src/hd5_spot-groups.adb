@@ -690,6 +690,10 @@ package body Hd5_Spot.Groups is
          Error := Unsupported;
          return;
       end if;
+      if View.Is_Filtered then
+         Error := Unsupported;
+         return;
+      end if;
       Stream_File.Read_At (H, View.Chunk_Btree, Node, E);
       if E /= None then
          Error := E;
@@ -716,7 +720,7 @@ package body Hd5_Spot.Groups is
    begin
       for I in Plan.Entries'Range loop
          Plan.Entries (I) :=
-           (Origin => [others => 0], Addr => 0);
+           (Origin => [others => 0], Addr => 0, Stored_Size => 0);
       end loop;
       Plan.Count := 0;
       Plan.Chunk_Bytes := 0;

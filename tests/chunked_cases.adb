@@ -6,6 +6,7 @@ with AUnit.Assertions; use AUnit.Assertions;
 with Interfaces; use Interfaces;
 with Hd5_Spot; use Hd5_Spot;
 with Hd5_Spot.Dataset; use Hd5_Spot.Dataset;
+with Hd5_Spot.Filters;
 
 package body Chunked_Cases is
 
@@ -228,20 +229,188 @@ package body Chunked_Cases is
       Assert (Error = Unsupported, "partial edge refused");
    end Test_Partial_Edge_Refused;
 
+   --  Append one deflate filter (level 6) at offset 97, bump count to 4.
+   procedure Add_Deflate (Hdr : in out Byte_Buffer) is
+   begin
+      Put_LE16 (Hdr, 97, Msg_Filter_Pipeline);
+      Put_LE16 (Hdr, 99, 32);
+      Put_LE16 (Hdr, 3, 4);
+      Hdr (105) := 1;
+      Hdr (106) := 1;
+      Put_LE16 (Hdr, 113, 1);
+      Put_LE16 (Hdr, 115, 8);
+      Put_LE16 (Hdr, 117, 1);
+      Put_LE16 (Hdr, 119, 1);
+      Hdr (121) := Character'Pos ('d');
+      Hdr (122) := Character'Pos ('e');
+      Hdr (123) := Character'Pos ('f');
+      Hdr (124) := Character'Pos ('l');
+      Hdr (125) := Character'Pos ('a');
+      Hdr (126) := Character'Pos ('t');
+      Hdr (127) := Character'Pos ('e');
+      Hdr (128) := 0;
+      Put_LE32 (Hdr, 129, 6);
+   end Add_Deflate;
+
+   procedure Add_Shuffle_Deflate (Hdr : in out Byte_Buffer) is
+   begin
+      Put_LE16 (Hdr, 97, Msg_Filter_Pipeline);
+      Put_LE16 (Hdr, 99, 56);
+      Put_LE16 (Hdr, 3, 4);
+      Hdr (105) := 1;
+      Hdr (106) := 2;
+      --  shuffle
+      Put_LE16 (Hdr, 113, 2);
+      Put_LE16 (Hdr, 115, 8);
+      Put_LE16 (Hdr, 117, 1);
+      Put_LE16 (Hdr, 119, 1);
+      Hdr (121) := Character'Pos ('s');
+      Hdr (122) := Character'Pos ('h');
+      Hdr (123) := Character'Pos ('u');
+      Hdr (124) := Character'Pos ('f');
+      Hdr (125) := Character'Pos ('f');
+      Hdr (126) := Character'Pos ('l');
+      Hdr (127) := Character'Pos ('e');
+      Hdr (128) := 0;
+      Put_LE32 (Hdr, 129, 4);
+      --  deflate
+      Put_LE16 (Hdr, 137, 1);
+      Put_LE16 (Hdr, 139, 8);
+      Put_LE16 (Hdr, 141, 1);
+      Put_LE16 (Hdr, 143, 1);
+      Hdr (145) := Character'Pos ('d');
+      Hdr (146) := Character'Pos ('e');
+      Hdr (147) := Character'Pos ('f');
+      Hdr (148) := Character'Pos ('l');
+      Hdr (149) := Character'Pos ('a');
+      Hdr (150) := Character'Pos ('t');
+      Hdr (151) := Character'Pos ('e');
+      Hdr (152) := 0;
+      Put_LE32 (Hdr, 153, 9);
+   end Add_Shuffle_Deflate;
+
    procedure Test_Filtered_Refused (T : in out Case_T) is
       pragma Unreferenced (T);
       Hdr : Byte_Buffer (1 .. 256);
       View : Dataset_View;
       Error : Error_Kind;
    begin
+      --  Unknown filter ID 3 must refuse (never misread).
       Make_Chunked_Header (Hdr);
-      --  Append a filter pipeline message (type 0x000B).
-      Put_LE16 (Hdr, 97, Msg_Filter_Pipeline);
-      Put_LE16 (Hdr, 99, 8);
-      Put_LE16 (Hdr, 3, 4);
+      Add_Deflate (Hdr);
+      Put_LE16 (Hdr, 113, 3);
+      Hdr (121) := Character'Pos ('x');
       Locate (Hdr, Hdr'First, 8, 8, View, Error);
-      Assert (Error = Unsupported, "filtered refused");
+      Assert (Error = Unsupported, "unknown filter refused, got " & Error'Image);
    end Test_Filtered_Refused;
+
+   procedure Test_Filter_Deflate (T : in out Case_T) is
+      pragma Unreferenced (T);
+      Hdr : Byte_Buffer (1 .. 256);
+      View : Dataset_View;
+      Error : Error_Kind;
+   begin
+      Make_Chunked_Header (Hdr);
+      Add_Deflate (Hdr);
+      Locate (Hdr, Hdr'First, 8, 8, View, Error);
+      Assert (Error = None, "deflate parses, got " & Error'Image);
+      Assert (View.Is_Filtered and then View.Has_Deflate, "deflate flagged");
+      Assert (not View.Has_Shuffle, "no shuffle");
+   end Test_Filter_Deflate;
+
+   procedure Test_Filter_Shuffle_Deflate (T : in out Case_T) is
+      pragma Unreferenced (T);
+      Hdr : Byte_Buffer (1 .. 256);
+      View : Dataset_View;
+      Error : Error_Kind;
+   begin
+      Make_Chunked_Header (Hdr);
+      Add_Shuffle_Deflate (Hdr);
+      Locate (Hdr, Hdr'First, 8, 8, View, Error);
+      Assert (Error = None, "shuffle+deflate parses, got " & Error'Image);
+      Assert (View.Is_Filtered, "filtered");
+      Assert (View.Has_Shuffle and then View.Has_Deflate, "both flagged");
+   end Test_Filter_Shuffle_Deflate;
+
+   procedure Test_Filter_Bad_Order (T : in out Case_T) is
+      pragma Unreferenced (T);
+      Hdr : Byte_Buffer (1 .. 256);
+      View : Dataset_View;
+      Error : Error_Kind;
+   begin
+      --  Deflate then shuffle is not the canonical order: refuse.
+      Make_Chunked_Header (Hdr);
+      Add_Shuffle_Deflate (Hdr);
+      Put_LE16 (Hdr, 113, 1);
+      Hdr (121) := Character'Pos ('d');
+      Hdr (122) := Character'Pos ('e');
+      Hdr (123) := Character'Pos ('f');
+      Hdr (124) := Character'Pos ('l');
+      Hdr (125) := Character'Pos ('a');
+      Hdr (126) := Character'Pos ('t');
+      Put_LE32 (Hdr, 129, 6);
+      Put_LE16 (Hdr, 137, 2);
+      Hdr (145) := Character'Pos ('s');
+      Hdr (146) := Character'Pos ('h');
+      Hdr (147) := Character'Pos ('u');
+      Hdr (148) := Character'Pos ('f');
+      Hdr (149) := Character'Pos ('f');
+      Hdr (150) := Character'Pos ('l');
+      Put_LE32 (Hdr, 153, 4);
+      Locate (Hdr, Hdr'First, 8, 8, View, Error);
+      Assert (Error = Unsupported, "bad order refused");
+   end Test_Filter_Bad_Order;
+
+   procedure Test_Filtered_Node (T : in out Case_T) is
+      pragma Unreferenced (T);
+      Hdr  : Byte_Buffer (1 .. 256);
+      Node : Byte_Buffer (1 .. 8_192);
+      View : Dataset_View;
+      Plan : Chunk_Plan;
+      Error : Error_Kind;
+   begin
+      --  8x8 with 4x4 chunks, deflate: stored sizes 40/42/43/43.
+      Make_Chunked_Header (Hdr);
+      Put_LE64 (Hdr, 33, 8);
+      Put_LE64 (Hdr, 41, 8);
+      Put_LE32 (Hdr, 84, 4);
+      Put_LE32 (Hdr, 88, 4);
+      Add_Deflate (Hdr);
+      Locate (Hdr, Hdr'First, 8, 8, View, Error);
+      Assert (Error = None, "filtered locate, got " & Error'Image);
+      Make_Multi_Node (Node);
+      --  Stored (compressed) sizes differ from logical 64.
+      Put_LE32 (Node, 25, 40);
+      Put_LE32 (Node, 65, 42);
+      Put_LE32 (Node, 105, 43);
+      Put_LE32 (Node, 145, 43);
+      Parse_Chunk_Node (Node, Node'First, 8, View, Plan, Error);
+      Assert (Error = None, "filtered node parses, got " & Error'Image);
+      Assert (Plan.Count = 4, "4 chunks");
+      Assert (Plan.Chunk_Bytes = 64, "logical 64");
+      Assert (Plan.Entries (1).Stored_Size = 40, "stored 40");
+      Assert (Plan.Entries (2).Stored_Size = 42, "stored 42");
+   end Test_Filtered_Node;
+
+   procedure Test_Unshuffle (T : in out Case_T) is
+      pragma Unreferenced (T);
+      Shuffled : Byte_Buffer (1 .. 16);
+      Logical  : Byte_Buffer (1 .. 16);
+      Error    : Error_Kind;
+   begin
+      --  4 x i32 shuffled: byte0s then byte1s then byte2s/byte3s.
+      Shuffled :=
+        [16#00#, 16#01#, 16#02#, 16#03#,
+         16#00#, 16#00#, 16#00#, 16#00#,
+         16#00#, 16#00#, 16#00#, 16#00#,
+         16#00#, 16#00#, 16#00#, 16#00#];
+      Filters.Unshuffle (Shuffled, 16, Logical, 16, 4, Error);
+      Assert (Error = None, "unshuffle ok");
+      Assert (Logical (1) = 16#00# and then Logical (2) = 16#00#, "elem0");
+      Assert (Logical (5) = 16#01# and then Logical (6) = 16#00#, "elem1");
+      Assert (Logical (9) = 16#02#, "elem2 b0");
+      Assert (Logical (13) = 16#03#, "elem3 b0");
+   end Test_Unshuffle;
 
    Chunk_Layout_Case : aliased Runner.Test_Case;
    Chunk_Node_Case   : aliased Runner.Test_Case;
@@ -249,6 +418,11 @@ package body Chunked_Cases is
    Chunk_MNode_Case  : aliased Runner.Test_Case;
    Chunk_Part_Case   : aliased Runner.Test_Case;
    Chunk_Filt_Case   : aliased Runner.Test_Case;
+   Chunk_Defl_Case   : aliased Runner.Test_Case;
+   Chunk_ShDe_Case   : aliased Runner.Test_Case;
+   Chunk_BadO_Case   : aliased Runner.Test_Case;
+   Chunk_FNode_Case  : aliased Runner.Test_Case;
+   Chunk_Unsh_Case   : aliased Runner.Test_Case;
 
    function Suite return Access_Test_Suite is
       S : constant Access_Test_Suite := New_Suite;
@@ -265,12 +439,27 @@ package body Chunked_Cases is
         Test_Partial_Edge_Refused'Access);
       Runner.Create (Chunk_Filt_Case, "filtered refused",
         Test_Filtered_Refused'Access);
+      Runner.Create (Chunk_Defl_Case, "deflate pipeline",
+        Test_Filter_Deflate'Access);
+      Runner.Create (Chunk_ShDe_Case, "shuffle+deflate pipeline",
+        Test_Filter_Shuffle_Deflate'Access);
+      Runner.Create (Chunk_BadO_Case, "bad filter order refused",
+        Test_Filter_Bad_Order'Access);
+      Runner.Create (Chunk_FNode_Case, "filtered node",
+        Test_Filtered_Node'Access);
+      Runner.Create (Chunk_Unsh_Case, "unshuffle",
+        Test_Unshuffle'Access);
       S.Add_Test (Chunk_Layout_Case'Access);
       S.Add_Test (Chunk_Node_Case'Access);
       S.Add_Test (Chunk_Multi_Case'Access);
       S.Add_Test (Chunk_MNode_Case'Access);
       S.Add_Test (Chunk_Part_Case'Access);
       S.Add_Test (Chunk_Filt_Case'Access);
+      S.Add_Test (Chunk_Defl_Case'Access);
+      S.Add_Test (Chunk_ShDe_Case'Access);
+      S.Add_Test (Chunk_BadO_Case'Access);
+      S.Add_Test (Chunk_FNode_Case'Access);
+      S.Add_Test (Chunk_Unsh_Case'Access);
       return S;
    end Suite;
 

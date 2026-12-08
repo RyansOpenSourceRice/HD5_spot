@@ -37,7 +37,10 @@ package body Hd5_Spot.Dataset is
          Data_Size   => 0,
          Is_Chunked  => False,
          Chunk_Btree => 0,
-         Chunk_Dims  => [others => 0]);
+         Chunk_Dims  => [others => 0],
+         Is_Filtered => False,
+         Has_Shuffle => False,
+         Has_Deflate => False);
       Error := Unsupported;
 
       if D_BE then
@@ -74,15 +77,166 @@ package body Hd5_Spot.Dataset is
          Data_Size   => Data_Len,
          Is_Chunked  => False,
          Chunk_Btree => 0,
-         Chunk_Dims  => [others => 0]);
+         Chunk_Dims  => [others => 0],
+         Is_Filtered => False,
+         Has_Shuffle => False,
+         Has_Deflate => False);
       Error := None;
    end Finish_Locate;
 
+   --  Filter pipeline message body (type 0x000B, version 1):
+   --  ver(1) count(1) reserved(6) then per-filter id(2) namelen(2)
+   --  flags(2) ncd(2) name(padded to 8) cd(4*ncd, padded to 8).
+   --  Only shuffle (2) and deflate (1) in shuffle-then-deflate
+   --  order, flags 0/1, empty or standard names, deflate 0..9,
+   --  shuffle size equal to the element size.
+   procedure Parse_Filter_Pipeline
+     (Buf         : Byte_Buffer;
+      Msg_Pos     : Buffer_Index;
+      Msg_Size    : Natural;
+      Elem_Size   : Natural;
+      Has_Shuffle : out Boolean;
+      Has_Deflate : out Boolean;
+      Error       : out Error_Kind)
+   is
+      NF  : Natural;
+      P   : Buffer_Index;
+      Left : Natural;
+   begin
+      Has_Shuffle := False;
+      Has_Deflate := False;
+      Error := Unsupported;
+      if Elem_Size not in 1 | 2 | 4 | 8 then
+         return;
+      end if;
+      if Msg_Size not in 8 .. 120 then
+         return;
+      end if;
+      if Buf (Msg_Pos) /= 1 then
+         return;
+      end if;
+      NF := Natural (Buf (Msg_Pos + 1));
+      if NF not in 1 .. 2 then
+         return;
+      end if;
+      for I in 2 .. 7 loop
+         if Buf (Msg_Pos + I) /= 0 then
+            return;
+         end if;
+      end loop;
+      P := Msg_Pos + 8;
+      Left := Msg_Size - 8;
+      for F in 1 .. 2 loop
+         pragma Loop_Invariant (P >= Msg_Pos);
+         pragma Loop_Invariant (Left <= 120);
+         exit when F > NF;
+         if Left < 8 then
+            return;
+         end if;
+         if P + 7 > Buf'Last then
+            Error := Truncated;
+            return;
+         end if;
+         declare
+            Fid     : constant Unsigned_16 := Get_U16_LE (Buf, P);
+            NameLen : constant Unsigned_16 := Get_U16_LE (Buf, P + 2);
+            Flags   : constant Unsigned_16 := Get_U16_LE (Buf, P + 4);
+            NCD     : constant Unsigned_16 := Get_U16_LE (Buf, P + 6);
+            NamePad : Natural;
+            CD_Pos  : Buffer_Index;
+            CD      : Unsigned_32;
+         begin
+            if Flags /= 0 and then Flags /= 1 then
+               return;
+            end if;
+            if Fid /= 1 and then Fid /= 2 then
+               return;
+            end if;
+            if Fid = 1 and then Has_Deflate then
+               return;
+            end if;
+            if Fid = 2 and then Has_Shuffle then
+               return;
+            end if;
+            if Fid = 2 and then Has_Deflate then
+               return;
+            end if;
+            if NameLen /= 0 and then NameLen /= 8 then
+               return;
+            end if;
+            if NCD /= 1 then
+               return;
+            end if;
+            NamePad := (if NameLen = 0 then 0 else 8);
+            if Left < 8 + NamePad + 8 then
+               return;
+            end if;
+            if P + Buffer_Index (8 + NamePad + 7) > Buf'Last then
+               Error := Truncated;
+               return;
+            end if;
+            if NameLen = 8 then
+               if Fid = 1 then
+                  if Buf (P + 8) /= Character'Pos ('d')
+                    or else Buf (P + 9) /= Character'Pos ('e')
+                    or else Buf (P + 10) /= Character'Pos ('f')
+                    or else Buf (P + 11) /= Character'Pos ('l')
+                    or else Buf (P + 12) /= Character'Pos ('a')
+                    or else Buf (P + 13) /= Character'Pos ('t')
+                    or else Buf (P + 14) /= Character'Pos ('e')
+                    or else Buf (P + 15) /= 0
+                  then
+                     return;
+                  end if;
+               else
+                  if Buf (P + 8) /= Character'Pos ('s')
+                    or else Buf (P + 9) /= Character'Pos ('h')
+                    or else Buf (P + 10) /= Character'Pos ('u')
+                    or else Buf (P + 11) /= Character'Pos ('f')
+                    or else Buf (P + 12) /= Character'Pos ('f')
+                    or else Buf (P + 13) /= Character'Pos ('l')
+                    or else Buf (P + 14) /= Character'Pos ('e')
+                    or else Buf (P + 15) /= 0
+                  then
+                     return;
+                  end if;
+               end if;
+            end if;
+            CD_Pos := P + Buffer_Index (8 + NamePad);
+            CD := Get_U32_LE (Buf, CD_Pos);
+            if Fid = 1 then
+               if CD > 9 then
+                  return;
+               end if;
+               Has_Deflate := True;
+            else
+               if Unsigned_64 (CD) /= Unsigned_64 (Elem_Size) then
+                  return;
+               end if;
+               Has_Shuffle := True;
+            end if;
+            P := CD_Pos + 8;
+            Left := Left - (8 + NamePad + 8);
+         end;
+      end loop;
+      if Left /= 0 then
+         Has_Shuffle := False;
+         Has_Deflate := False;
+         return;
+      end if;
+      if not Has_Shuffle and then not Has_Deflate then
+         return;
+      end if;
+      Error := None;
+   end Parse_Filter_Pipeline;
+
    --  Chunked validation: chunk dims must divide the dataset dims
    --  exactly (no partial edges) with at most Max_Chunks chunks, and
-   --  the trailing layout dim must equal the element size. Shapes
-   --  needing more chunks or partial edges refuse here with
-   --  Unsupported (no I/O, never a misread).
+   --  the trailing layout dim must equal the element size. Filtered
+   --  chunks (shuffle/deflate) additionally cap the logical chunk at
+   --  Max_Read_Chunk for bounded decompression. Shapes needing more
+   --  chunks or partial edges refuse here with Unsupported (no I/O,
+   --  never a misread).
    procedure Finish_Chunked_Locate
      (Rank       : Natural;
       Dims       : Dim_Array;
@@ -93,6 +247,9 @@ package body Hd5_Spot.Dataset is
       Dim_Count  : Natural;
       C_Dims     : Dim_Array;
       C_Elem     : Natural;
+      F_Filtered : Boolean;
+      F_Shuffle  : Boolean;
+      F_Deflate  : Boolean;
       View       : out Dataset_View;
       Error      : out Error_Kind)
    is
@@ -112,7 +269,10 @@ package body Hd5_Spot.Dataset is
          Data_Size   => 0,
          Is_Chunked  => False,
          Chunk_Btree => 0,
-         Chunk_Dims  => [others => 0]);
+         Chunk_Dims  => [others => 0],
+         Is_Filtered => False,
+         Has_Shuffle => False,
+         Has_Deflate => False);
       Error := Unsupported;
 
       if D_BE then
@@ -183,6 +343,18 @@ package body Hd5_Spot.Dataset is
       then
          return;
       end if;
+      if F_Filtered then
+         if not F_Shuffle and then not F_Deflate then
+            return;
+         end if;
+         if Chunk_Bytes > Unsigned_64 (Max_Read_Chunk) then
+            return;
+         end if;
+      else
+         if F_Shuffle or else F_Deflate then
+            return;
+         end if;
+      end if;
 
       View :=
         (Rank        => Rank,
@@ -195,7 +367,10 @@ package body Hd5_Spot.Dataset is
          Data_Size   => Data_Len,
          Is_Chunked  => True,
          Chunk_Btree => Btree_Addr,
-         Chunk_Dims  => C_Dims);
+         Chunk_Dims  => C_Dims,
+         Is_Filtered => F_Filtered,
+         Has_Shuffle => F_Shuffle,
+         Has_Deflate => F_Deflate);
       Error := None;
    end Finish_Chunked_Locate;
 
@@ -321,7 +496,8 @@ package body Hd5_Spot.Dataset is
       Have_Prev  : Boolean := False;
    begin
       for I in Plan.Entries'Range loop
-         Plan.Entries (I) := (Origin => [others => 0], Addr => 0);
+         Plan.Entries (I) :=
+           (Origin => [others => 0], Addr => 0, Stored_Size => 0);
       end loop;
       Plan.Count := 0;
       Plan.Chunk_Bytes := 0;
@@ -390,6 +566,20 @@ package body Hd5_Spot.Dataset is
       if View.Data_Size /= Expected * C_Bytes then
          return;
       end if;
+      if View.Is_Filtered then
+         if not View.Has_Shuffle and then not View.Has_Deflate then
+            return;
+         end if;
+         if C_Bytes = 0
+           or else C_Bytes > Unsigned_64 (Max_Read_Chunk)
+         then
+            return;
+         end if;
+      else
+         if View.Has_Shuffle or else View.Has_Deflate then
+            return;
+         end if;
+      end if;
 
       --  Header: TREE, type 1 (chunked), level 0 (single leaf).
       if Buf (Node_Pos) /= Character'Pos ('T')
@@ -424,8 +614,16 @@ package body Hd5_Spot.Dataset is
             return;
          end if;
          C_Size := Get_U32_LE (Buf, P);
-         if Unsigned_64 (C_Size) /= C_Bytes then
-            return;
+         if View.Is_Filtered then
+            if C_Size = 0
+              or else Unsigned_64 (C_Size) > Unsigned_64 (Max_Read_Chunk)
+            then
+               return;
+            end if;
+         else
+            if Unsigned_64 (C_Size) /= C_Bytes then
+               return;
+            end if;
          end if;
          F_Mask := Get_U32_LE (Buf, P + 4);
          if F_Mask /= 0 then
@@ -487,23 +685,35 @@ package body Hd5_Spot.Dataset is
          if Child = Undefined then
             return;
          end if;
-         if C_Bytes > Unsigned_64'Last - Child then
-            Error := Bad_Offset;
-            return;
-         end if;
-         --  No overlapping chunk storage (corrupt maps refuse).
-         for J in 1 .. Max_Chunks loop
-            exit when J >= E;
-            declare
-               A : constant Unsigned_64 := Plan.Entries (J).Addr;
-            begin
-               if not (Child + C_Bytes <= A or else A + C_Bytes <= Child)
-               then
-                  return;
-               end if;
-            end;
-         end loop;
-         Plan.Entries (E) := (Origin => Origin, Addr => Child);
+         declare
+            Stored : constant Unsigned_64 := Unsigned_64 (C_Size);
+         begin
+            if Stored = 0 or else Stored > Unsigned_64'Last - Child then
+               Error := Bad_Offset;
+               return;
+            end if;
+            --  No overlapping chunk storage (corrupt maps refuse).
+            --  Stored regions must not overlap (filtered sizes vary).
+            for J in 1 .. Max_Chunks loop
+               exit when J >= E;
+               declare
+                  A : constant Unsigned_64 := Plan.Entries (J).Addr;
+                  B : constant Unsigned_64 :=
+                    Unsigned_64 (Plan.Entries (J).Stored_Size);
+               begin
+                  if B = 0 then
+                     return;
+                  end if;
+                  if not (Child + Stored <= A or else A + B <= Child)
+                  then
+                     return;
+                  end if;
+               end;
+            end loop;
+         end;
+         Plan.Entries (E) :=
+           (Origin => Origin, Addr => Child,
+            Stored_Size => C_Size);
          Prev := Origin;
          Have_Prev := True;
          P := P + Buffer_Index (Entry_Size);
@@ -587,7 +797,12 @@ package body Hd5_Spot.Dataset is
       Have_Data  : Boolean := False;
       Data_Addr : Unsigned_64 := 0;
       Have_Chunked : Boolean := False;
-      Has_Filter   : Boolean := False;
+      Has_Filter_Raw : Boolean := False;
+      Filter_Pos   : Buffer_Index := Buffer_Index'First;
+      Filter_Size  : Natural := 0;
+      F_Filtered : Boolean := False;
+      F_Shuffle  : Boolean := False;
+      F_Deflate  : Boolean := False;
       Chunk_Btree  : Unsigned_64 := 0;
       Dim_Count    : Natural := 0;
       C_Dims       : Dim_Array := [others => 0];
@@ -603,7 +818,10 @@ package body Hd5_Spot.Dataset is
          Data_Size   => 0,
          Is_Chunked  => False,
          Chunk_Btree => 0,
-         Chunk_Dims  => [others => 0]);
+         Chunk_Dims  => [others => 0],
+         Is_Filtered => False,
+         Has_Shuffle => False,
+         Has_Deflate => False);
       Error := Bad_Version;
 
       --  Object header v1 prefix is 16 bytes: version(1)
@@ -767,7 +985,17 @@ package body Hd5_Spot.Dataset is
                end;
             end if;
          elsif M_Type = Msg_Filter_Pipeline then
-            Has_Filter := True;
+            if Has_Filter_Raw then
+               Error := Unsupported;
+               return;
+            end if;
+            if M_Size not in 8 .. 120 then
+               Error := Unsupported;
+               return;
+            end if;
+            Has_Filter_Raw := True;
+            Filter_Pos := P + 8;
+            Filter_Size := Natural (M_Size);
          elsif M_Type = Msg_Continuation then
             --  Phase 1 stores the whole header in one chunk.
             Error := Unsupported;
@@ -785,9 +1013,42 @@ package body Hd5_Spot.Dataset is
          end;
       end loop;
 
-      if Has_Filter then
-         Error := Unsupported;
-         return;
+      if Has_Filter_Raw then
+         if not Have_Type or else D_Size not in 1 | 2 | 4 | 8 then
+            Error := Unsupported;
+            return;
+         end if;
+         if Have_Data or else not Have_Chunked then
+            Error := Unsupported;
+            return;
+         end if;
+         if Filter_Pos < Buf'First then
+            Error := Unsupported;
+            return;
+         end if;
+         if Filter_Size not in 8 .. 120 then
+            Error := Unsupported;
+            return;
+         end if;
+         if Filter_Pos + Buffer_Index (Filter_Size) > Buf'Last + 1 then
+            Error := Truncated;
+            return;
+         end if;
+         declare
+            FS : Boolean := False;
+            FD : Boolean := False;
+            FE : Error_Kind;
+         begin
+            Parse_Filter_Pipeline
+              (Buf, Filter_Pos, Filter_Size, D_Size, FS, FD, FE);
+            if FE /= None then
+               Error := FE;
+               return;
+            end if;
+            F_Shuffle := FS;
+            F_Deflate := FD;
+            F_Filtered := True;
+         end;
       end if;
 
       if not (Have_Space and then Have_Type
@@ -814,7 +1075,8 @@ package body Hd5_Spot.Dataset is
       if Have_Chunked then
          Finish_Chunked_Locate
            (Rank, Dims, D_Class, D_Size, D_BE,
-            Chunk_Btree, Dim_Count, C_Dims, C_Elem, View, Error);
+            Chunk_Btree, Dim_Count, C_Dims, C_Elem,
+            F_Filtered, F_Shuffle, F_Deflate, View, Error);
       else
          Finish_Locate
            (Rank, Dims, D_Class, D_Size, D_BE, Data_Addr, View, Error);

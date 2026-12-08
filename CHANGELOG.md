@@ -5,6 +5,25 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-09
+
+### Added
+
+- Chunk filters: shuffle (ID 2) and deflate (ID 1) in
+  shuffle-then-deflate order via `Dataset.Parse_Filter_Pipeline`
+  (version 1, flags 0/1, standard names, deflate 0..9, shuffle size
+  equal to the element size) and per-entry `Stored_Size` in the
+  chunk map; unknown IDs, bad order, duplicates, and masks stay
+  `Unsupported`.
+- `Hd5_Spot.Filters` (SPARK Off) plus `src/c_shim/hd5_filters.c`
+  (`inflate` via `zlib uncompress`, out-of-place `unshuffle`);
+  `read_dataset` decompresses each chunk then scatters row-wise
+  with the same order defense (two 1 MiB buffers, logical chunk
+  capped at 1 MiB).
+- AUnit `Chunked` suite (11 routines, 49 total); E2E deflate,
+  shuffle, and shuffle+deflate matches plus fletcher32 refusal
+  (29/29).
+
 ## [0.6.1] - 2026-12-08
 
 ### Added
