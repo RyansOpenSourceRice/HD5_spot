@@ -1,9 +1,8 @@
 /* Copyright 2026 Ryan
  * SPDX-License-Identifier: Apache-2.0
  *
- * C API for the Hd5_Spot pure-Ada HDF5 reader (Phase 1: subset,
- * read-only, streaming-first). Opaque integer handles; every function
- * returns an int status and never raises into the caller. The static
+ * C API for the Hd5_Spot pure-Ada HDF5 reader (subset, read-only,
+ * streaming-first). Opaque integer handles; every function returns an int status and never raises into the caller. The static
  * buffer behind hd5_last_error is valid until the next hd5_* call.
  */
 
@@ -56,6 +55,23 @@ const char *hd5_last_error(void);
  * total). group_path like "/a/b"; "" and "/" mean the root group. */
 int hd5_list_names(int handle, const char *group_path,
                    char *buf, size_t cap, int *count);
+
+/* List an object's attribute names: NUL-separated names in buf,
+ * *count names. obj_path like "/a/b"; "" and "/" mean the root group.
+ * Returns HD5_NO_SPACE when cap is short (count still reports the
+ * total). */
+int hd5_list_attrs(int handle, const char *obj_path,
+                   char *buf, size_t cap, int *count);
+
+/* Size in bytes of one attribute value (*size). Scalar values only;
+ * present-but-unreadable data reports HD5_UNSUPPORTED. */
+int hd5_attr_size(int handle, const char *obj_path, const char *name,
+                  unsigned long long *size);
+
+/* Copy one attribute value into buf. len must equal the size from
+ * hd5_attr_size exactly; anything else is HD5_NO_SPACE. */
+int hd5_read_attr(int handle, const char *obj_path, const char *name,
+                  void *buf, size_t len);
 
 #ifdef __cplusplus
 }

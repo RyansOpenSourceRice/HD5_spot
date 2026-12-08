@@ -63,31 +63,17 @@ begin
       Set_Exit_Status (Failure);
       return;
    end if;
-   Hd5_Spot.Stream_File.Read_At (H, Addr, Hdr (1 .. 16), Error);
+   --  Headers may span continuation blocks (modern writers put
+   --  messages there); the Groups reader assembles one image.
+   Hd5_Spot.Groups.Read_Header
+     (H, Addr, Super.Size_Of_Offsets, Super.Size_Of_Lengths,
+      Hdr, Hdr_Total, Error);
    if Error /= None then
       Put_Line (Standard_Error, "header read failed: " & Error'Image);
       Set_Exit_Status (Failure);
       return;
    end if;
-   if Hdr (1) /= 1 then
-      Put_Line (Standard_Error, "header read failed: BAD_VERSION");
-      Set_Exit_Status (Failure);
-      return;
-   end if;
-   Hdr_Total := 16 + Natural (Get_U32_LE (Hdr, 9));
-   if Hdr_Total > Hdr'Length then
-      Put_Line (Standard_Error, "header read failed: UNSUPPORTED");
-      Set_Exit_Status (Failure);
-      return;
-   end if;
-   Hd5_Spot.Stream_File.Read_At
-     (H, Addr, Hdr (1 .. Hdr_Total), Error);
-   if Error /= None then
-      Put_Line (Standard_Error, "header read failed: " & Error'Image);
-      Set_Exit_Status (Failure);
-      return;
-   end if;
-   Locate (Hdr (1 .. Hdr_Total), Hdr'First, Super.Size_Of_Offsets,
+   Locate (Hdr (Hdr'First .. Hdr_Total), Hdr'First, Super.Size_Of_Offsets,
      Super.Size_Of_Lengths, View, Error);
    if Error /= None then
       Put_Line (Standard_Error, "dataset: " & Error'Image);

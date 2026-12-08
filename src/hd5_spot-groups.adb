@@ -31,20 +31,35 @@ package body Hd5_Spot.Groups is
       Read_At (H, Addr, Buf (Buf'First .. Buf'First + Len - 1), Error);
    end Read_Exact;
 
-   Max_Header_Block : constant := 4096;
-
-   --  Read an object header block: 16-byte prefix first for the
-   --  message-area size, then exactly that many bytes. Headers above
-   --  Max_Header_Block are Unsupported; short blocks are Io_Error.
-   procedure Read_Header_Block
-     (H     : Handle;
-      Addr  : File_Offset;
-      Buf   : out Byte_Buffer;
-      Last  : out Natural;
-      Error : out Error_Kind)
+   --  Read one version-1 object header plus any continuation blocks
+   --  into a single normalized image: a fake v1 prefix (version 1,
+   --  message count, message-area size) then 8-byte aligned
+   --  messages, continuation messages consumed. Version-2 headers,
+   --  over-cap images, and deeper chains are Unsupported; short
+   --  reads are Io_Error.
+   procedure Read_Header
+     (H           : Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      Buf         : out Byte_Buffer;
+      Last        : out Natural;
+      Error       : out Error_Kind)
    is
-      Size  : Unsigned_32;
-      Total : Natural;
+      Prefix   : Byte_Buffer (1 .. 16);
+      Stage    : Byte_Buffer (1 .. Buffer_Index (Header_Chunk));
+      Hdr_Size : Unsigned_32;
+      Base     : Buffer_Index;
+      Img_Used : Natural := 0;
+      Msg_N    : Natural := 0;
+      Q_Addr   : array (1 .. Max_Chain_Blocks) of File_Offset;
+      Q_Len    : array (1 .. Max_Chain_Blocks) of Natural;
+      Q_N      : Natural := 0;
+      Q_I      : Natural := 1;
+      Cur_Addr : File_Offset := Header_Addr;
+      Cur_Len  : Natural := 0;
+      First    : Boolean := True;
+      E        : Error_Kind;
    begin
       Last := Natural (Buf'First) - 1;
       Error := Io_Error;
@@ -52,32 +67,161 @@ package body Hd5_Spot.Groups is
          Error := Bad_Offset;
          return;
       end if;
-      Read_Exact (H, Addr, Buf (Buf'First .. Buf'First + 15), 16, Error);
-      if Error /= None then
-         return;
-      end if;
-      if Buf (Buf'First) /= 1 then
-         Error := Bad_Version;
-         return;
-      end if;
-      Size := Get_U32_LE (Buf, Buf'First + 8);
-      if Size > Max_Header_Block - 16 then
-         Error := Unsupported;
-         return;
-      end if;
-      Total := 16 + Natural (Size);
-      if Total < 24 or else Total > Buf'Length then
-         Error := Unsupported;
-         return;
-      end if;
-      Read_Exact
-        (H, Addr, Buf (Buf'First .. Buf'First + Total - 1), Total, Error);
-      if Error /= None then
-         return;
-      end if;
-      Last := Buf'First + Total - 1;
+      for I in Buf'Range loop
+         Buf (I) := 0;
+      end loop;
+      Base := Buf'First;
+
+      loop
+         --  Fetch the next block: the header's message area first
+         --  (prefix already verified), then each queued
+         --  continuation block raw.
+         if First then
+            Read_Exact (H, Cur_Addr, Prefix, 16, E);
+            if E /= None then
+               Error := E;
+               return;
+            end if;
+            if Prefix (1) /= 1 then
+               Error := Bad_Version;
+               return;
+            end if;
+            Hdr_Size := Get_U32_LE (Prefix, 9);
+            if Hdr_Size > Unsigned_32 (Header_Chunk - 16) then
+               Error := Unsupported;
+               return;
+            end if;
+            if Cur_Addr > Unsigned_64'Last - 16 then
+               Error := Bad_Offset;
+               return;
+            end if;
+            Cur_Addr := Cur_Addr + 16;
+            Cur_Len := Natural (Hdr_Size);
+            First := False;
+         end if;
+         if Cur_Len > 0 then
+            Read_Exact
+              (H, Cur_Addr,
+               Stage (Stage'First .. Stage'First + Cur_Len - 1),
+               Cur_Len, E);
+            if E /= None then
+               Error := E;
+               return;
+            end if;
+         end if;
+
+         --  Walk the block: copy plain messages into the image,
+         --  queue continuation targets.
+         declare
+            P : Natural := 1;
+         begin
+            while P <= Cur_Len loop
+               if P + 7 > Cur_Len then
+                  Error := Truncated;
+                  return;
+               end if;
+               declare
+                  T    : constant Unsigned_16 :=
+                    Get_U16_LE (Stage, Stage'First + (P - 1));
+                  S    : constant Unsigned_16 :=
+                    Get_U16_LE (Stage, Stage'First + (P + 1));
+                  Need : constant Natural := 8 + Natural (S);
+                  Adv  : constant Natural :=
+                    Need + ((-(Integer (S))) mod 8);
+               begin
+                  if Natural (S) > Header_Chunk then
+                     Error := Unsupported;
+                     return;
+                  end if;
+                  if P + Need - 1 > Cur_Len then
+                     Error := Truncated;
+                     return;
+                  end if;
+                  if T = Msg_Continuation then
+                     if Natural (S) < S_Off + S_Len then
+                        Error := Bad_Offset;
+                        return;
+                     end if;
+                     declare
+                        Off : constant Unsigned_64 :=
+                          Get_Offset_LE
+                            (Stage, Stage'First + (P + 7), S_Off);
+                        Len : constant Unsigned_64 :=
+                          Get_Offset_LE
+                            (Stage, Stage'First + (P + 7 + S_Off),
+                             S_Len);
+                     begin
+                        if Len = 0 then
+                           null;
+                        elsif Off = Unsigned_64'Last
+                          or else Len > Unsigned_64 (Header_Chunk)
+                          or else Off > Unsigned_64'Last - Len
+                        then
+                           Error := Bad_Offset;
+                           return;
+                        else
+                           if Q_N = Max_Chain_Blocks then
+                              Error := Unsupported;
+                              return;
+                           end if;
+                           Q_N := Q_N + 1;
+                           Q_Addr (Q_N) := Off;
+                           Q_Len (Q_N) := Natural (Len);
+                        end if;
+                     end;
+                  else
+                     if Msg_N = 64 then
+                        Error := Unsupported;
+                        return;
+                     end if;
+                     if Img_Used + Adv > Buf'Length - 16 then
+                        Error := Unsupported;
+                        return;
+                     end if;
+                     for I in 0 .. Need - 1 loop
+                        Buf (Base + 16 + Img_Used + I) :=
+                          Stage (Stage'First + (P - 1) + I);
+                     end loop;
+                     for I in Need .. Adv - 1 loop
+                        Buf (Base + 16 + Img_Used + I) := 0;
+                     end loop;
+                     Img_Used := Img_Used + Adv;
+                     Msg_N := Msg_N + 1;
+                  end if;
+                  P := P + Adv;
+               end;
+            end loop;
+         end;
+
+         exit when Q_I > Q_N;
+         Cur_Addr := Q_Addr (Q_I);
+         Cur_Len := Q_Len (Q_I);
+         Q_I := Q_I + 1;
+      end loop;
+
+      --  Fake v1 prefix over the assembled messages.
+      Buf (Base) := 1;
+      Buf (Base + 1) := 0;
+      Buf (Base + 2) := Unsigned_8 (Msg_N);
+      Buf (Base + 3) := Unsigned_8 (Shift_Right (Unsigned_16 (Msg_N), 8));
+      Buf (Base + 4) := 0;
+      Buf (Base + 5) := 0;
+      Buf (Base + 6) := 0;
+      Buf (Base + 7) := 0;
+      Buf (Base + 8) := Unsigned_8 (Unsigned_32 (Img_Used) and 16#FF#);
+      Buf (Base + 9) :=
+        Unsigned_8 ((Shift_Right (Unsigned_32 (Img_Used), 8)) and 16#FF#);
+      Buf (Base + 10) :=
+        Unsigned_8 ((Shift_Right (Unsigned_32 (Img_Used), 16)) and 16#FF#);
+      Buf (Base + 11) :=
+        Unsigned_8 ((Shift_Right (Unsigned_32 (Img_Used), 24)) and 16#FF#);
+      Buf (Base + 12) := 0;
+      Buf (Base + 13) := 0;
+      Buf (Base + 14) := 0;
+      Buf (Base + 15) := 0;
+      Last := Natural (Base) + 16 + Img_Used - 1;
       Error := None;
-   end Read_Header_Block;
+   end Read_Header;
 
    procedure List_Group
      (H           : Handle;
@@ -123,7 +267,7 @@ package body Hd5_Spot.Groups is
       declare
          Hdr_Last : Natural;
       begin
-         Read_Header_Block (H, Header_Addr, Hdr_Buf, Hdr_Last, E);
+         Read_Header (H, Header_Addr, S_Off, S_Len, Hdr_Buf, Hdr_Last, E);
          if E /= None then
             Error := E;
             return;
@@ -370,5 +514,149 @@ package body Hd5_Spot.Groups is
       Header_Addr := Cur;
       Error := None;
    end Resolve_Path;
+
+   procedure List_Attributes
+     (H           : Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      Attrs       : out Attributes.Attr_Name_Array;
+      Count       : out Natural;
+      Error       : out Error_Kind)
+   is
+      Hdr_Buf  : Byte_Buffer (1 .. Buffer_Index (Header_Chunk));
+      Hdr_Last : Natural;
+      E        : Error_Kind;
+   begin
+      for N in Attrs'Range loop
+         Attrs (N) := (Len => 0, Text => [others => 0]);
+      end loop;
+      Count := 0;
+      Error := Bad_Layout;
+
+      if not Valid_Sizes (S_Off, S_Len) then
+         return;
+      end if;
+      Read_Header (H, Header_Addr, S_Off, S_Len, Hdr_Buf, Hdr_Last, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Attributes.List_Names
+        (Hdr_Buf (Hdr_Buf'First .. Hdr_Last), Hdr_Buf'First,
+         S_Off, S_Len, Attrs, Count, E);
+      Error := E;
+   end List_Attributes;
+
+   procedure Attribute_Size
+     (H           : Stream_File.Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      Name        : String;
+      Size        : out Unsigned_64;
+      Error       : out Error_Kind)
+   is
+      Hdr_Buf : Byte_Buffer (1 .. Buffer_Index (Header_Chunk));
+      Hdr_Last : Natural;
+      Want    : Byte_Buffer (1 .. Buffer_Index (Attributes.Max_Attr_Name));
+      Class   : Unsigned_8;
+      E_Size  : Positive;
+      D_Pos   : Buffer_Index;
+      D_Len   : Natural;
+      E       : Error_Kind;
+   begin
+      Size := 0;
+      Error := Bad_Layout;
+
+      if not Valid_Sizes (S_Off, S_Len) then
+         return;
+      end if;
+      if Name'Length = 0
+        or else Name'Length > Attributes.Max_Attr_Name
+      then
+         Error := Not_Found;
+         return;
+      end if;
+      for I in 1 .. Name'Length loop
+         Want (Buffer_Index (I)) :=
+           Unsigned_8 (Character'Pos (Name (Name'First + (I - 1))));
+      end loop;
+      Read_Header (H, Header_Addr, S_Off, S_Len, Hdr_Buf, Hdr_Last, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Attributes.Find_Value
+        (Hdr_Buf (Hdr_Buf'First .. Hdr_Last), Hdr_Buf'First,
+         S_Off, S_Len, Want (1 .. Buffer_Index (Name'Length)),
+         Class, E_Size, D_Pos, D_Len, E);
+      if E = None then
+         Size := Unsigned_64 (D_Len);
+      end if;
+      Error := E;
+   end Attribute_Size;
+
+   procedure Read_Attribute
+     (H           : Stream_File.Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      Name        : String;
+      Value       : out Byte_Buffer;
+      Len         : out Natural;
+      Error       : out Error_Kind)
+   is
+      Hdr_Buf : Byte_Buffer (1 .. Buffer_Index (Header_Chunk));
+      Hdr_Last : Natural;
+      Want    : Byte_Buffer (1 .. Buffer_Index (Attributes.Max_Attr_Name));
+      Class   : Unsigned_8;
+      E_Size  : Positive;
+      D_Pos   : Buffer_Index;
+      D_Len   : Natural;
+      E       : Error_Kind;
+   begin
+      for I in Value'Range loop
+         Value (I) := 0;
+      end loop;
+      Len := 0;
+      Error := Bad_Layout;
+
+      if not Valid_Sizes (S_Off, S_Len) then
+         return;
+      end if;
+      if Name'Length = 0
+        or else Name'Length > Attributes.Max_Attr_Name
+      then
+         Error := Not_Found;
+         return;
+      end if;
+      for I in 1 .. Name'Length loop
+         Want (Buffer_Index (I)) :=
+           Unsigned_8 (Character'Pos (Name (Name'First + (I - 1))));
+      end loop;
+      Read_Header (H, Header_Addr, S_Off, S_Len, Hdr_Buf, Hdr_Last, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Attributes.Find_Value
+        (Hdr_Buf (Hdr_Buf'First .. Hdr_Last), Hdr_Buf'First,
+         S_Off, S_Len, Want (1 .. Buffer_Index (Name'Length)),
+         Class, E_Size, D_Pos, D_Len, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if D_Len > Value'Length then
+         Error := No_Space;
+         return;
+      end if;
+      for I in 1 .. D_Len loop
+         Value (Value'First + (I - 1)) := Hdr_Buf (D_Pos + (I - 1));
+      end loop;
+      Len := D_Len;
+      Error := None;
+   end Read_Attribute;
 
 end Hd5_Spot.Groups;

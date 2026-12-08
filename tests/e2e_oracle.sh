@@ -2,9 +2,11 @@
 # Copyright 2026 Ryan
 # SPDX-License-Identifier: Apache-2.0
 #
-# End-to-end oracle for hd5_spot v0.3.0: build fixtures with h5import,
-# then check list_group / read_dataset against h5ls / h5dump.
-# Needs: h5import h5dump h5ls alr gprbuild gcc-able toolchain.
+# End-to-end oracle for hd5_spot v0.4.0: build fixtures with h5import
+# and h5py, then check list_group / read_dataset / list_attrs /
+# read_attr against h5ls / h5dump.
+# Needs: h5import h5dump h5ls alr gprbuild gcc-able toolchain,
+#        python3 with h5py (attribute fixtures only).
 # Skips gracefully (exit 0) when the HDF5 tools are absent.
 
 set -u
@@ -132,6 +134,71 @@ if "$BIN/e2e_c_smoke" "$TMP/fix.h5"; then
   ok "c smoke"
 else
   no "c smoke"
+fi
+
+# 6. attributes (h5py fixture, libver=earliest for v1 headers).
+#    Skipped gracefully when h5py is absent; CI installs it.
+if python3 -c "import h5py" 2>/dev/null; then
+  python3 "$ROOT/tests/make_attr_fixtures.py" "$TMP/attr.h5" || {
+    echo "FAIL attr fixture"
+    exit 1
+  }
+  "$BIN/list_attrs" "$TMP/attr.h5" / | LC_ALL=C sort > "$TMP/got_attr.txt"
+  printf 'root_flt\nroot_int\n' > "$TMP/want_attr.txt"
+  if cmp -s "$TMP/got_attr.txt" "$TMP/want_attr.txt"; then
+    ok "attr root listing"
+  else
+    no "attr root listing"
+  fi
+  "$BIN/list_attrs" "$TMP/attr.h5" /dset | LC_ALL=C sort > "$TMP/got_dattr.txt"
+  printf 'scale\nunits\nvec\n' > "$TMP/want_dattr.txt"
+  if cmp -s "$TMP/got_dattr.txt" "$TMP/want_dattr.txt"; then
+    ok "attr dataset listing"
+  else
+    no "attr dataset listing"
+  fi
+  for A in root_int root_flt; do
+    "$BIN/read_attr" "$TMP/attr.h5" / "$A" > "$TMP/got_$A.bin" || {
+      no "read attr $A runs"
+    }
+    h5dump -a "/$A" -o "$TMP/exp_$A.bin" -b "$TMP/attr.h5" >/dev/null
+    if cmp -s "$TMP/got_$A.bin" "$TMP/exp_$A.bin"; then
+      ok "attr $A bytes match h5dump"
+    else
+      no "attr $A bytes match h5dump"
+    fi
+  done
+  "$BIN/read_attr" "$TMP/attr.h5" /dset scale > "$TMP/got_scale.bin" || {
+    no "read attr scale runs"
+  }
+  h5dump -a /dset/scale -o "$TMP/exp_scale.bin" -b "$TMP/attr.h5" >/dev/null
+  if cmp -s "$TMP/got_scale.bin" "$TMP/exp_scale.bin"; then
+    ok "attr scale bytes match h5dump"
+  else
+    no "attr scale bytes match h5dump"
+  fi
+  if "$BIN/read_attr" "$TMP/attr.h5" /dset units 2>&1 | grep -q UNSUPPORTED; then
+    ok "string attr refused"
+  else
+    no "string attr refused"
+  fi
+  if "$BIN/read_attr" "$TMP/attr.h5" /dset vec 2>&1 | grep -q UNSUPPORTED; then
+    ok "array attr refused"
+  else
+    no "array attr refused"
+  fi
+  if "$BIN/read_attr" "$TMP/attr.h5" /dset nosuch 2>&1 | grep -q NOT_FOUND; then
+    ok "missing attr reported"
+  else
+    no "missing attr reported"
+  fi
+  if "$BIN/e2e_c_smoke" "$TMP/fix.h5" "$TMP/attr.h5"; then
+    ok "c smoke attrs"
+  else
+    no "c smoke attrs"
+  fi
+else
+  echo "skip: h5py absent, attribute oracle skipped"
 fi
 
 echo "e2e: $pass passed, $fail failed"
