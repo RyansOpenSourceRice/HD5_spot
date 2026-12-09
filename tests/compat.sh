@@ -194,5 +194,60 @@ else
   no "h5dump reads our attributes"
 fi
 
+# ---- 5. chunked writes: Ada/C/h5py producers, three readers --------
+"$BIN/write_chunked" "$TMP/ck_ada.h5" || { echo "FAIL ada chunk producer"; exit 1; }
+"$BIN/e2e_c_write_chunked" "$TMP/ck_c.h5" || { echo "FAIL c chunk producer"; exit 1; }
+if cmp -s "$TMP/ck_ada.h5" "$TMP/ck_c.h5"; then
+  ok "ada/c chunk producers identical"
+else
+  no "ada/c chunk producers identical"
+fi
+cat > "$TMP/mkck.py" <<PY
+import h5py
+import numpy as np
+with h5py.File("$TMP/ck_ref.h5", 'w', libver='earliest') as f:
+    f.create_dataset('dset_i32', (4, 6), dtype='<i4',
+                     data=np.arange(1, 25, dtype='<i4').reshape(4, 6))
+    g = f.create_group('grp')
+    g.create_dataset('cdata', (8, 8), dtype='<i4',
+                     data=np.arange(1, 65, dtype='<i4').reshape(8, 8),
+                     chunks=(4, 4))
+    g.create_dataset('r1', (12,), dtype='<i4',
+                     data=np.arange(100, 112, dtype='<i4'), chunks=(3,))
+PY
+python3 "$TMP/mkck.py" || { echo "FAIL h5py chunk producer"; exit 1; }
+
+for P in ck_ada ck_c ck_ref; do
+  if h5ls -r "$TMP/$P.h5" | grep -q "/grp/cdata" &&
+     h5ls -r "$TMP/$P.h5" | grep -q "/grp/r1" &&
+     h5ls -r "$TMP/$P.h5" | grep -q "/dset_i32"; then
+    ok "chunk tree lists on $P"
+  else
+    no "chunk tree lists on $P"
+  fi
+  for D in /dset_i32 /grp/cdata /grp/r1; do
+    "$BIN/read_dataset" "$TMP/$P.h5" "$D" > "$TMP/got_ck.bin" 2>/dev/null || {
+      no "our chunk read $D on $P runs"
+      continue
+    }
+    python3 -c "import h5py,sys; f=h5py.File('$TMP/$P.h5','r'); sys.stdout.buffer.write(f['$D'][...].tobytes())" > "$TMP/want_ck.bin" 2>/dev/null || {
+      no "h5py chunk read $D on $P runs"
+      continue
+    }
+    if cmp -s "$TMP/got_ck.bin" "$TMP/want_ck.bin"; then
+      ok "our/h5py agree chunk $D on $P"
+    else
+      no "our/h5py agree chunk $D on $P"
+    fi
+  done
+done
+if h5dump -pH "$TMP/ck_ada.h5" | grep -q "CHUNKED ( 4, 4 )" &&
+   h5dump -pH "$TMP/ck_ada.h5" | grep -q "CHUNKED ( 3 )" &&
+   h5dump -pH "$TMP/ck_ada.h5" | grep -q "CONTIGUOUS"; then
+  ok "h5dump reads our chunk layouts"
+else
+  no "h5dump reads our chunk layouts"
+fi
+
 echo "compat: $pass passed, $fail failed"
 exit "$fail"

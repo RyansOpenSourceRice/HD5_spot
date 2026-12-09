@@ -27,6 +27,9 @@ package Writer_Cases is
    procedure Test_Multi_Encoders (T : in out Case_T);
    procedure Test_Multi_Refusals (T : in out Case_T);
    procedure Test_Multi_Round_Trip (T : in out Case_T);
+   procedure Test_Chunk_Plan (T : in out Case_T);
+   procedure Test_Chunk_Refusals (T : in out Case_T);
+   procedure Test_Chunk_Round_Trip (T : in out Case_T);
    procedure Test_Attr_Plan (T : in out Case_T);
    procedure Test_Attr_Refusals (T : in out Case_T);
    procedure Test_Attr_Round_Trip (T : in out Case_T);

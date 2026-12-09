@@ -323,7 +323,8 @@ package body Writer_Cases is
          D (I) :=
            (Path_Len => 0, Path => [others => 0], Rank => 0,
             Dims => [others => 0], D_Class => 0, D_Flags => 0,
-            D_Size => 0, Data_Len => 0);
+            D_Size => 0, Data_Len => 0,
+            Chunk_Rank => 0, Chunk_Dims => [others => 0]);
       end loop;
       G (1) := (Len => 3, Text => [others => 0]);
       Set_Path (G (1).Text, "grp");
@@ -435,7 +436,8 @@ package body Writer_Cases is
          D (I) :=
            (Path_Len => 0, Path => [others => 0], Rank => 0,
             Dims => [others => 0], D_Class => 0, D_Flags => 0,
-            D_Size => 0, Data_Len => 0);
+            D_Size => 0, Data_Len => 0,
+            Chunk_Rank => 0, Chunk_Dims => [others => 0]);
       end loop;
       --  Duplicate dataset paths are malformed.
       D (1).Path_Len := 1;
@@ -498,7 +500,8 @@ package body Writer_Cases is
            (Path_Len => 0, Path => [others => ' '], Rank => 0,
             Dims => [others => 0], D_Class => 0, D_Flags => 0,
             D_Size => 0, Data_Addr => System.Null_Address,
-            Data_Len => 0);
+            Data_Len => 0, Chunk_Rank => 0,
+            Chunk_Dims => [others => 0]);
       end loop;
       for I in 1 .. 24 loop
          D1 (Buffer_Index ((I - 1) * 4 + 1)) := Unsigned_8 (I);
@@ -511,14 +514,16 @@ package body Writer_Cases is
           '2', others => ' '],
          Rank => 2, Dims => [4, 6, others => 0],
          D_Class => Class_Fixed_Point, D_Flags => 16#08#,
-         D_Size => 4, Data_Addr => D1'Address, Data_Len => 96);
+         D_Size => 4, Data_Addr => D1'Address, Data_Len => 96,
+         Chunk_Rank => 0, Chunk_Dims => [others => 0]);
       Specs (2) :=
         (Path_Len => 13,
          Path => ['g', 'r', 'p', '/', 's', 'u', 'b', '/', 'f', 'd',
            'a', 't', 'a', others => ' '],
          Rank => 1, Dims => [8, others => 0],
          D_Class => Class_Fixed_Point, D_Flags => 16#08#,
-         D_Size => 8, Data_Addr => D2'Address, Data_Len => 64);
+         D_Size => 8, Data_Addr => D2'Address, Data_Len => 64,
+         Chunk_Rank => 0, Chunk_Dims => [others => 0]);
       Create_Multi_File ("test_multi_tmp.h5", 1, G, 2, Specs, 0, No_Attrs_Specs, Error);
       Assert (Error = None, "multi write ok, got " & Error'Image);
       Hd5_Spot.Stream_File.Open_Read ("test_multi_tmp.h5", H, Error);
@@ -560,6 +565,9 @@ package body Writer_Cases is
    EncM_Case    : aliased Runner.Test_Case;
    RejM_Case    : aliased Runner.Test_Case;
    RtM_Case     : aliased Runner.Test_Case;
+   ChunkPlan_Case : aliased Runner.Test_Case;
+   ChunkRej_Case  : aliased Runner.Test_Case;
+   ChunkRt_Case   : aliased Runner.Test_Case;
    AttrPlan_Case : aliased Runner.Test_Case;
    AttrRej_Case  : aliased Runner.Test_Case;
    AttrRt_Case   : aliased Runner.Test_Case;
@@ -579,7 +587,8 @@ package body Writer_Cases is
          D (I) :=
            (Path_Len => 0, Path => [others => 0], Rank => 0,
             Dims => [others => 0], D_Class => 0, D_Flags => 0,
-            D_Size => 0, Data_Len => 0);
+            D_Size => 0, Data_Len => 0,
+            Chunk_Rank => 0, Chunk_Dims => [others => 0]);
       end loop;
       G (1).Len := 3;
       G (1).Text (1 .. 3) :=
@@ -687,7 +696,8 @@ package body Writer_Cases is
          D (I) :=
            (Path_Len => 0, Path => [others => 0], Rank => 0,
             Dims => [others => 0], D_Class => 0, D_Flags => 0,
-            D_Size => 0, Data_Len => 0);
+            D_Size => 0, Data_Len => 0,
+            Chunk_Rank => 0, Chunk_Dims => [others => 0]);
       end loop;
       D (1).Path_Len := 4;
       D (1).Path (1 .. 4) :=
@@ -791,7 +801,8 @@ package body Writer_Cases is
            (Path_Len => 0, Path => [others => ' '], Rank => 0,
             Dims => [others => 0], D_Class => 0, D_Flags => 0,
             D_Size => 0, Data_Addr => System.Null_Address,
-            Data_Len => 0);
+            Data_Len => 0, Chunk_Rank => 0,
+            Chunk_Dims => [others => 0]);
       end loop;
       for I in 1 .. 4 loop
          Values (Buffer_Index ((I - 1) * 4 + 1)) := Unsigned_8 (9 + I);
@@ -801,7 +812,8 @@ package body Writer_Cases is
          Path => ['g', 'r', 'p', '/', 'd', 's', 'e', 't', others => ' '],
          Rank => 1, Dims => [4, others => 0],
          D_Class => Class_Fixed_Point, D_Flags => 16#08#,
-         D_Size => 4, Data_Addr => Values'Address, Data_Len => 16);
+         D_Size => 4, Data_Addr => Values'Address, Data_Len => 16,
+       Chunk_Rank => 0, Chunk_Dims => [others => 0]);
       Attrs (1) :=
         (Target_Len => 0, Target => [others => ' '],
          Name_Len => 7,
@@ -882,6 +894,227 @@ package body Writer_Cases is
       Hd5_Spot.Stream_File.Close (H);
    end Test_Attr_Round_Trip;
 
+   procedure Test_Chunk_Plan (T : in out Case_T) is
+      pragma Unreferenced (T);
+      G : Group_In_Array;
+      D : Dataset_In_Array;
+      A : Attr_In_Array := No_Attrs;
+      L0, L1, L2 : Multi_Layout;
+      Error : Error_Kind;
+   begin
+      for I in G'Range loop
+         G (I) := (Len => 0, Text => [others => 0]);
+      end loop;
+      for I in D'Range loop
+         D (I) :=
+           (Path_Len => 0, Path => [others => 0], Rank => 0,
+            Dims => [others => 0], D_Class => 0, D_Flags => 0,
+            D_Size => 0, Data_Len => 0,
+            Chunk_Rank => 0, Chunk_Dims => [others => 0]);
+      end loop;
+      D (1).Path_Len := 1;
+      D (1).Path (1) := Unsigned_8 (Character'Pos ('d'));
+      D (1).Rank := 2;
+      D (1).Dims (1) := 4;
+      D (1).Dims (2) := 4;
+      D (1).D_Class := Class_Fixed_Point;
+      D (1).D_Flags := Order_Signed_LE;
+      D (1).D_Size := 4;
+      D (1).Data_Len := 64;
+
+      Plan_Multi_File (0, G, 1, D, 0, No_Attrs, L0, Error);
+      Assert (Error = None, "contiguous baseline ok, got " & Error'Image);
+      Assert (not L0.Datasets (1).Is_Chunked, "baseline not chunked");
+
+      D (1).Chunk_Rank := 2;
+      D (1).Chunk_Dims (1) := 2;
+      D (1).Chunk_Dims (2) := 2;
+      Plan_Multi_File (0, G, 1, D, 0, No_Attrs, L1, Error);
+      Assert (Error = None, "chunked plan ok, got " & Error'Image);
+      Assert (L1.Datasets (1).Is_Chunked, "marked chunked");
+      Assert (L1.Datasets (1).Chunk_Count = 4, "four chunks");
+      Assert (L1.Datasets (1).Chunk_Bytes = 16, "16 byte chunks");
+      Assert (L1.Datasets (1).Data_Size = 64, "logical size kept");
+      Assert (L1.Datasets (1).Chunk_Btree_Addr = L0.Meta_End,
+        "tree follows the headers");
+      Assert (L1.Meta_End = L0.Meta_End + Unsigned_64 (Chunk_Btree_Size (2)),
+        "metadata grew by one chunk tree");
+      Assert (L1.Datasets (1).Data_Addr =
+        L0.Datasets (1).Data_Addr + Unsigned_64 (Chunk_Btree_Size (2)),
+        "payloads shifted by the tree");
+      Assert (L0.Datasets (1).Header_Addr = L1.Datasets (1).Header_Addr,
+        "header address unchanged");
+
+      --  Attributes and chunking coexist: the header carries both.
+      A (1) :=
+        (Target_Len => 1, Target => [Unsigned_8 (Character'Pos ('d')),
+                                    others => 0],
+         Name_Len => 1, Name => [Unsigned_8 (Character'Pos ('a')),
+                                 others => 0],
+         D_Class => Class_Fixed_Point, D_Flags => Order_Signed_LE,
+         D_Size => 4, Data_Len => 4, Data => [7, 0, 0, 0, others => 0]);
+      Plan_Multi_File (0, G, 1, D, 1, A, L2, Error);
+      Assert (Error = None, "chunk+attr plan ok, got " & Error'Image);
+      Assert (L2.Datasets (1).Chunk_Count = 4, "chunks kept with attr");
+      Assert (L2.Datasets (1).N_Attrs = 1, "attribute placed");
+      Assert (L2.Datasets (1).Header_Size > L1.Datasets (1).Header_Size,
+        "header grew for the attribute");
+   end Test_Chunk_Plan;
+
+   procedure Test_Chunk_Refusals (T : in out Case_T) is
+      pragma Unreferenced (T);
+      G : Group_In_Array;
+      D : Dataset_In_Array;
+      L : Multi_Layout;
+      Error : Error_Kind;
+   begin
+      for I in G'Range loop
+         G (I) := (Len => 0, Text => [others => 0]);
+      end loop;
+      for I in D'Range loop
+         D (I) :=
+           (Path_Len => 0, Path => [others => 0], Rank => 0,
+            Dims => [others => 0], D_Class => 0, D_Flags => 0,
+            D_Size => 0, Data_Len => 0,
+            Chunk_Rank => 0, Chunk_Dims => [others => 0]);
+      end loop;
+      D (1).Path_Len := 1;
+      D (1).Path (1) := Unsigned_8 (Character'Pos ('d'));
+      D (1).Rank := 2;
+      D (1).Dims (1) := 4;
+      D (1).Dims (2) := 4;
+      D (1).D_Class := Class_Fixed_Point;
+      D (1).D_Flags := Order_Signed_LE;
+      D (1).D_Size := 4;
+      D (1).Data_Len := 64;
+      D (1).Chunk_Rank := 2;
+      D (1).Chunk_Dims (1) := 2;
+      D (1).Chunk_Dims (2) := 2;
+
+      --  Chunk rank must equal the dataset rank.
+      D (1).Chunk_Rank := 1;
+      Plan_Multi_File (0, G, 1, D, 0, No_Attrs, L, Error);
+      Assert (Error = Bad_Layout, "chunk rank mismatch refused");
+      D (1).Chunk_Rank := 2;
+
+      --  Chunk dims divide their dataset dims.
+      D (1).Chunk_Dims (1) := 3;
+      Plan_Multi_File (0, G, 1, D, 0, No_Attrs, L, Error);
+      Assert (Error = Bad_Layout, "non-dividing chunk refused");
+      D (1).Chunk_Dims (1) := 0;
+      Plan_Multi_File (0, G, 1, D, 0, No_Attrs, L, Error);
+      Assert (Error = Bad_Layout, "zero chunk refused");
+      D (1).Chunk_Dims (1) := 2;
+
+      --  At most 64 chunks (one leaf).
+      D (1).Dims (1) := 65;
+      D (1).Dims (2) := 1;
+      D (1).Chunk_Dims (1) := 1;
+      D (1).Chunk_Dims (2) := 1;
+      D (1).Data_Len := 65 * 4;
+      Plan_Multi_File (0, G, 1, D, 0, No_Attrs, L, Error);
+      Assert (Error = Unsupported, "65 chunks refused");
+
+      --  One chunk must fit the 1 MiB read cap.
+      D (1).Dims (1) := 300_000;
+      D (1).Dims (2) := 1;
+      D (1).Chunk_Dims (1) := 300_000;
+      D (1).Chunk_Dims (2) := 1;
+      D (1).Data_Len := 300_000 * 4;
+      Plan_Multi_File (0, G, 1, D, 0, No_Attrs, L, Error);
+      Assert (Error = Unsupported, "over-cap chunk refused");
+   end Test_Chunk_Refusals;
+
+   procedure Test_Chunk_Round_Trip (T : in out Case_T) is
+      pragma Unreferenced (T);
+      use Hd5_Spot.Groups;
+      G : Group_Name_Array;
+      Specs : Dataset_Spec_Array;
+      Attrs : Attr_Spec_Array := No_Attrs_Specs;
+      Values : Byte_Buffer (1 .. 64) := [others => 0];
+      H : Hd5_Spot.Stream_File.Handle;
+      Head : Byte_Buffer (1 .. 512) := [others => 0];
+      Super : Superblock_View;
+      Hdr : Byte_Buffer (1 .. 4096);
+      Hdr_Total : Natural;
+      Addr : File_Offset;
+      View : Dataset_View;
+      Plan : Chunk_Plan;
+      Got : Byte_Buffer (1 .. 16) := [others => 0];
+      Error : Error_Kind;
+   begin
+      for I in G'Range loop
+         G (I) := (Len => 0, Text => [others => ' ']);
+      end loop;
+      G (1) := (Len => 3, Text => ['g', 'r', 'p', others => ' ']);
+      for I in Specs'Range loop
+         Specs (I) :=
+           (Path_Len => 0, Path => [others => ' '], Rank => 0,
+            Dims => [others => 0], D_Class => 0, D_Flags => 0,
+            D_Size => 0, Data_Addr => System.Null_Address,
+            Data_Len => 0, Chunk_Rank => 0,
+            Chunk_Dims => [others => 0]);
+      end loop;
+      for I in 1 .. 16 loop
+         Values (Buffer_Index ((I - 1) * 4 + 1)) := Unsigned_8 (I);
+      end loop;
+      Specs (1) :=
+        (Path_Len => 5,
+         Path => ['g', 'r', 'p', '/', 'c', others => ' '],
+         Rank => 2, Dims => [4, 4, others => 0],
+         D_Class => Class_Fixed_Point, D_Flags => 16#08#,
+         D_Size => 4, Data_Addr => Values'Address, Data_Len => 64,
+         Chunk_Rank => 2, Chunk_Dims => [2, 2, others => 0]);
+      Create_Multi_File ("test_chunk_tmp.h5", 1, G, 1, Specs, 0, Attrs, Error);
+      Assert (Error = None, "chunk write ok, got " & Error'Image);
+      Hd5_Spot.Stream_File.Open_Read ("test_chunk_tmp.h5", H, Error);
+      Assert (Error = None, "chunk reopen ok");
+      Hd5_Spot.Stream_File.Read_At (H, 0, Head, Error);
+      Assert (Error = None, "chunk head read");
+      Parse (Head, Head'First, Super, Error);
+      Assert (Error = None and then Super.Version = 2, "chunk v2 root");
+      Hd5_Spot.Groups.Resolve_Path
+        (H, Super.Root_Header_Address, Super.Size_Of_Offsets,
+         Super.Size_Of_Lengths, "grp/c", Addr, Error);
+      Assert (Error = None, "chunk resolve ok");
+      Hd5_Spot.Groups.Read_Header
+        (H, Addr, Super.Size_Of_Offsets, Super.Size_Of_Lengths,
+         Hdr, Hdr_Total, Error);
+      Assert (Error = None, "chunk header read");
+      Locate (Hdr (1 .. Hdr_Total), Hdr'First, Super.Size_Of_Offsets,
+        Super.Size_Of_Lengths, View, Error);
+      Assert (Error = None, "chunk locate ok, got " & Error'Image);
+      Assert (View.Is_Chunked, "view marked chunked");
+      Assert (View.Chunk_Dims (1) = 2 and then View.Chunk_Dims (2) = 2,
+        "chunk dims read back");
+      Hd5_Spot.Groups.Resolve_Chunk_List
+        (H, View, Super.Size_Of_Offsets, Plan, Error);
+      Assert (Error = None, "chunk list ok, got " & Error'Image);
+      Assert (Plan.Count = 4, "four chunk entries");
+      Assert (Plan.Chunk_Bytes = 16, "16 bytes per chunk");
+      Assert (Plan.Entries (1).Origin (1) = 0
+        and then Plan.Entries (1).Origin (2) = 0, "first origin");
+      Assert (Plan.Entries (2).Origin (1) = 0
+        and then Plan.Entries (2).Origin (2) = 2, "second origin");
+      Assert (Plan.Entries (3).Origin (1) = 2
+        and then Plan.Entries (3).Origin (2) = 0, "third origin");
+      Assert (Plan.Entries (4).Origin (1) = 2
+        and then Plan.Entries (4).Origin (2) = 2, "fourth origin");
+      Hd5_Spot.Stream_File.Read_At
+        (H, Plan.Entries (1).Addr, Got, Error);
+      Assert (Error = None, "first chunk read");
+      Assert (Got (1 .. 16) =
+        [1, 0, 0, 0, 2, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0],
+        "first chunk bytes");
+      Hd5_Spot.Stream_File.Read_At
+        (H, Plan.Entries (4).Addr, Got, Error);
+      Assert (Error = None, "last chunk read");
+      Assert (Got (1 .. 16) =
+        [11, 0, 0, 0, 12, 0, 0, 0, 15, 0, 0, 0, 16, 0, 0, 0],
+        "last chunk bytes");
+      Hd5_Spot.Stream_File.Close (H);
+   end Test_Chunk_Round_Trip;
+
    function Suite return Access_Test_Suite is
       S : constant Access_Test_Suite := New_Suite;
    begin
@@ -913,6 +1146,12 @@ package body Writer_Cases is
         Test_Attr_Refusals'Access);
       Runner.Create (AttrRt_Case, "attr round trip",
         Test_Attr_Round_Trip'Access);
+      Runner.Create (ChunkPlan_Case, "chunk plan",
+        Test_Chunk_Plan'Access);
+      Runner.Create (ChunkRej_Case, "chunk refusals",
+        Test_Chunk_Refusals'Access);
+      Runner.Create (ChunkRt_Case, "chunk round trip",
+        Test_Chunk_Round_Trip'Access);
       S.Add_Test (Jenkins_Case'Access);
       S.Add_Test (Sb_Case'Access);
       S.Add_Test (Plan_Case'Access);
@@ -929,6 +1168,9 @@ package body Writer_Cases is
       S.Add_Test (AttrPlan_Case'Access);
       S.Add_Test (AttrRej_Case'Access);
       S.Add_Test (AttrRt_Case'Access);
+      S.Add_Test (ChunkPlan_Case'Access);
+      S.Add_Test (ChunkRej_Case'Access);
+      S.Add_Test (ChunkRt_Case'Access);
       return S;
    end Suite;
 

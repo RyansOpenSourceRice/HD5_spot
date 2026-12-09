@@ -39,7 +39,8 @@ begin
       Data (D) :=
         (Path_Len => 0, Path => [others => ' '], Rank => 0,
          Dims => [others => 0], D_Class => 0, D_Flags => 0,
-         D_Size => 0, Data_Addr => System.Null_Address, Data_Len => 0);
+         D_Size => 0, Data_Addr => System.Null_Address, Data_Len => 0,
+         Chunk_Rank => 0, Chunk_Dims => [others => 0]);
    end loop;
    for I in 1 .. 4 loop
       Values (Buffer_Index ((I - 1) * 4 + 1)) :=
@@ -50,7 +51,8 @@ begin
       Path => ['g', 'r', 'p', '/', 'd', 's', 'e', 't', others => ' '],
       Rank => 1, Dims => [4, others => 0],
       D_Class => Class_Fixed_Point, D_Flags => 16#08#, D_Size => 4,
-      Data_Addr => Values'Address, Data_Len => 16);
+      Data_Addr => Values'Address, Data_Len => 16,
+       Chunk_Rank => 0, Chunk_Dims => [others => 0]);
 
    --  Root attribute: int32 7.
    Attrs (1) :=

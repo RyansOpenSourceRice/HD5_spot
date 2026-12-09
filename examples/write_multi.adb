@@ -84,27 +84,31 @@ begin
       Data (D) :=
         (Path_Len => 0, Path => [others => ' '], Rank => 0,
          Dims => [others => 0], D_Class => 0, D_Flags => 0,
-         D_Size => 0, Data_Addr => System.Null_Address, Data_Len => 0);
+         D_Size => 0, Data_Addr => System.Null_Address, Data_Len => 0,
+         Chunk_Rank => 0, Chunk_Dims => [others => 0]);
    end loop;
    Data (1) :=
      (Path_Len => 8, Path => ['d', 's', 'e', 't', '_', 'i', '3', '2',
        others => ' '],
       Rank => 2, Dims => [4, 6, others => 0],
       D_Class => Class_Fixed_Point, D_Flags => 16#08#, D_Size => 4,
-      Data_Addr => D1'Address, Data_Len => 96);
+      Data_Addr => D1'Address, Data_Len => 96,
+       Chunk_Rank => 0, Chunk_Dims => [others => 0]);
    Data (2) :=
      (Path_Len => 9, Path => ['g', 'r', 'p', '/', 'g', 'd', 'a', 't',
        'a', others => ' '],
       Rank => 2, Dims => [4, 6, others => 0],
       D_Class => Class_Fixed_Point, D_Flags => 16#08#, D_Size => 4,
-      Data_Addr => D2'Address, Data_Len => 96);
+      Data_Addr => D2'Address, Data_Len => 96,
+       Chunk_Rank => 0, Chunk_Dims => [others => 0]);
    Data (3) :=
      (Path_Len => 13,
       Path => ['g', 'r', 'p', '/', 's', 'u', 'b', '/', 'f', 'd', 'a',
         't', 'a', others => ' '],
       Rank => 1, Dims => [8, others => 0],
       D_Class => Class_Floating, D_Flags => 16#20#, D_Size => 8,
-      Data_Addr => D3'Address, Data_Len => 64);
+      Data_Addr => D3'Address, Data_Len => 64,
+       Chunk_Rank => 0, Chunk_Dims => [others => 0]);
    Hd5_Spot.Groups.Create_Multi_File
      (Argument (1), 2, Groups, 3, Data, 0, Attrs, Error);
    if Error /= None then

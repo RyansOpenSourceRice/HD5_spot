@@ -30,6 +30,7 @@ int main(int argc, char **argv) {
   int i;
   const char *groups[2] = {"grp", "grp/sub"};
   struct hd5_dataset_spec ds[3];
+  memset(ds, 0, sizeof ds);
 
   if (argc != 2) {
     fprintf(stderr, "usage: e2e_c_write_multi <out.h5>\n");

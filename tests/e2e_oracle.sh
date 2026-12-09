@@ -2,7 +2,7 @@
 # Copyright 2026 Ryan
 # SPDX-License-Identifier: Apache-2.0
 #
-# End-to-end oracle for hd5_spot v0.8.0: build fixtures with h5import
+# End-to-end oracle for hd5_spot v0.9.0: build fixtures with h5import
 # and h5py, then check list_group / read_dataset / list_attrs /
 # read_attr against h5ls / h5dump.
 # Needs: h5import h5dump h5ls alr gprbuild gcc-able toolchain,
@@ -339,6 +339,47 @@ sub" ] &&
     ok "h5py reads attributes"
   else
     no "h5py reads attributes"
+  fi
+
+  # 7c. chunked writes: a contiguous dataset plus rank-1 and
+  #     rank-2 chunked datasets. Ada and C producers must agree
+  #     byte-for-byte; h5dump/h5ls/h5py and our reader must agree.
+  "$BIN/write_chunked" "$TMP/ck_ada.h5" || {
+    no "write_chunked runs"
+  }
+  if "$BIN/e2e_c_write_chunked" "$TMP/ck_c.h5"; then
+    ok "c chunk write runs"
+  else
+    no "c chunk write runs"
+  fi
+  if cmp -s "$TMP/ck_ada.h5" "$TMP/ck_c.h5"; then
+    ok "ada/c chunk files identical"
+  else
+    no "ada/c chunk files identical"
+  fi
+  for D in /dset_i32 /grp/cdata /grp/r1; do
+    "$BIN/read_dataset" "$TMP/ck_ada.h5" "$D" > "$TMP/got_ck.bin" || {
+      no "read back chunked $D runs"
+    }
+    h5dump -d "$D" -o "$TMP/exp_ck.bin" -b "$TMP/ck_ada.h5" >/dev/null 2>&1
+    if cmp -s "$TMP/got_ck.bin" "$TMP/exp_ck.bin"; then
+      ok "chunked $D matches h5dump"
+    else
+      no "chunked $D matches h5dump"
+    fi
+  done
+  if h5ls -r "$TMP/ck_ada.h5" | grep -q "/grp/cdata" &&
+     h5ls -r "$TMP/ck_ada.h5" | grep -q "/grp/r1" &&
+     h5ls -r "$TMP/ck_ada.h5" | grep -q "/dset_i32"; then
+    ok "h5ls reads chunked file"
+  else
+    no "h5ls reads chunked file"
+  fi
+  python3 -c "import h5py, numpy as np; f=h5py.File('$TMP/ck_ada.h5','r'); assert np.array_equal(f['grp/cdata'][...], np.arange(1,65).reshape(8,8)); assert np.array_equal(f['grp/r1'][...], np.arange(100,112)); assert np.array_equal(f['dset_i32'][...], np.arange(1,25).reshape(4,6)); assert f['grp/cdata'].chunks == (4,4); assert f['grp/r1'].chunks == (3,); assert f['dset_i32'].chunks is None"
+  if [ $? -eq 0 ]; then
+    ok "h5py reads chunked file"
+  else
+    no "h5py reads chunked file"
   fi
 else
   echo "skip: python3 absent, write oracle skipped"

@@ -1,4 +1,4 @@
-# DESIGN — hd5_spot v0.7.0
+# DESIGN — hd5_spot v0.9.0
 
 Audience: the next maintainer re-deriving the architecture. `SPECIFICATION.md`
 is the contract; this file is the reasoning. `ROADMAP.md` is the direction.
@@ -227,7 +227,7 @@ sign positions overlap" error, fixed here). Addresses assign in
 table order (groups, headers, values back-to-back); drift checks
 after every encode turn planner/encoder skew into errors instead
 of corrupt files. Bounds (8 groups, 8 datasets, 256-byte paths,
-16 KiB metadata, 1 MiB per value) are bounded subsets of
+64 KiB metadata, 1 MiB per value) are bounded subsets of
 spec-unbounded structures for proof and streaming; over-cap
 shapes stay Unsupported.
 
@@ -274,6 +274,66 @@ separately), and `Place_Multi_Attrs` re-checks resolved table
 indices before indexing the attribute rows. A cold gate run after
 v0.8.0: flow 299 checks, Silver 1,951 checks, zero unproved, peak
 engine RSS 1.2 GiB.
+
+## Why chunked writes are single-shot and unfiltered first (v0.9.0)
+
+HDF5 treats chunking as a dataset-creation property (h5py `chunks=`,
+libhdf5 `H5Pset_chunk`) and the filter pipeline as a separate
+property/message. v0.9.0 therefore extends `Dataset_In` and
+`struct hd5_dataset_spec` with `chunk_rank`/`chunk_dims` instead of
+adding a create call, and implements the chunk layout and index
+before any filter encoder. Readers already accept other writers'
+shuffle/deflate chunks; writing them is a later milestone, not a
+missing read.
+
+The emitted subset is exactly what `Dataset.Parse_Chunk_Node`
+accepts: v3 chunked layout (`ver, class, dim = Rank+1, btree
+address`, then one 4-byte chunk size per dimension plus the element
+size), and one leaf B-tree (type 1, level 0). Chunk dims divide their
+dataset dims exactly, so every chunk has one byte size and the grid
+is complete. Non-dividing or partial-edge shapes stay `Unsupported`,
+matching the reader's refusal rather than writing a file the library
+cannot read back.
+
+The node size was the one fact memory could not settle, so it was
+measured: h5py places the first chunk immediately after the node,
+and the distance equals `24 + 64*(key + 8) + key` with
+`key = 8 + (Rank+1)*8` (rank 1 = 2,096 bytes, rank 2 = 2,616, rank 8
+= 5,736). That is the default v1 chunk B-tree: 2K entries with K=32,
+i.e. the same 64-chunk bound the reader enforces. Keys store element
+origins; libhdf5's `H5D__btree_new_node` initialises the trailing
+right key to `scaled origin + 1` per dimension, which is the grid's
+right edge. The writer emits that right edge (dataset dims, element
+size for the last dimension) instead of h5py's history-dependent
+stale value; h5py and h5dump read the result, and the compat oracle
+keeps it honest.
+
+Values stay one logical row-major buffer, like `H5Dwrite` with the
+default all-selection. `Groups.Write_Chunked_Value` scatters rows
+(last dimension contiguous) into a fixed 1 MiB staging buffer and
+writes each equal-sized payload back-to-back, the exact inverse of
+`read_dataset`'s row-wise gather. The planner sizes one extra leaf
+per chunked dataset (up to 5,736 bytes), which is why the metadata
+budget moved from 16 KiB to 64 KiB: eight rank-8 chunked datasets
+need about 46 KiB of nodes alone. Everything else — address
+assignment, drift checks, the 1 MiB per-value cap — is the v0.7.0
+machinery unchanged.
+
+One C-ABI consequence: `struct hd5_dataset_spec` grew at the end, so
+callers must zero-initialise it (a zero `chunk_rank` means
+contiguous). Our own C tests gained the missing `memset`, and a
+nonzero invalid rank is refused rather than guessed.
+
+The proof needed one shape change worth recording: indexing the node
+with an absolute cursor (`P`) and an invariant that `P` stays inside
+the node made the prover re-derive a multiplication for every write,
+and the overflow checks stayed unproved. A relative cursor with a
+bounded subtype (`Off in 0 .. 6_000`) plus a "room for one entry"
+check turns each write into `Start + Off + constant` and discharges
+locally. A cold gate after v0.9.0: flow 314 checks, Silver 2,162
+checks, zero unproved, peak engine RSS 2.9 GiB (hard cap 6 GiB). The
+peak grew because chunk encoders add per-entry VCs; it stays bounded
+by the same `ulimit -v` that protects the machine.
 
 ## Why the proof gate bounds unrolling and splits the planner
 

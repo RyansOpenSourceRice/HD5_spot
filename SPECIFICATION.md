@@ -1,4 +1,4 @@
-# SPECIFICATION — hd5_spot v0.8.0
+# SPECIFICATION — hd5_spot v0.9.0
 
 Authoritative behavioral contract. `DESIGN.md` explains why; this file says what.
 `ROADMAP.md` records what is planned. Change the behavior → update this file
@@ -7,8 +7,9 @@ and `CHANGELOG.md` in the same change.
 ## 1. Scope
 
 Multi-dataset nested-group writes with creation-time scalar
-attributes, plus filtered chunked reads. Root package `Hd5_Spot`,
-crate/GPR `hd5_spot`.
+attributes and single-leaf chunked (unfiltered) datasets, plus
+filtered chunked reads. Root package `Hd5_Spot`, crate/GPR
+`hd5_spot`.
 
 - Superblock versions 0 (root via the symbol-table entry's header
   address), 2, 3 (root via the object-header address).
@@ -24,6 +25,7 @@ crate/GPR `hd5_spot`.
 - Data layout: contiguous (message versions 3/4) and chunked v3
   (single leaf B-tree v1 node, chunk dims dividing the dataset
   dims exactly, at most 64 chunks, resolved via the chunk map);
+  the writer emits that same unfiltered subset;
   chunked filters are shuffle (ID 2) and deflate (ID 1) in
   shuffle-then-deflate order (either alone or combined, mask zero,
   logical chunk at most 1 MiB, decompressed via the C zlib shim);
@@ -50,7 +52,8 @@ crate/GPR `hd5_spot`.
   `hd5_write_multi_file`, `hd5_write_multi_file_attrs`
   (no new error codes; see rules 15/15a/15b).
 - Writing: one contiguous little-endian integer/float dataset per
-  file, at a single root-level link (no slashes). Files carry a
+  file, at a single root-level link (no slashes), or a multi-object
+  file whose datasets are contiguous or chunked (v0.9.0). Files carry a
   version-2 superblock (offsets/lengths 8, Jenkins lookup3
   checksum), a one-link old-style group (K-sized B-tree and SNOD
   nodes, local heap with one free block), and a version-1 dataset
@@ -66,14 +69,16 @@ crate/GPR `hd5_spot`.
   1..255 bytes, values at most 64 bytes, one message at most 1 KiB,
   one object header at most 4 KiB. Creation-time only: there is no
   append/rewrite path and no continuation emission yet.
-- Out of scope in v0.8.0: attributes on existing files (append or
-  rewrite), dense/fractal-heap attribute storage, non-scalar
+- Out of scope in v0.9.0: filtered chunked writes (shuffle/deflate
+  remain read-side only), partial-edge chunks, multi-leaf or deeper
+  chunk B-trees, more than 64 chunks, attributes on existing files
+  (append or rewrite), dense/fractal-heap attribute storage, non-scalar
   attributes (arrays),
   string/enum/compound/variable-length attribute data,
-  dense/fractal-heap attribute storage, object header v2,
+  object header v2,
   big-endian data, partial-edge/over-cap-chunk/compact/virtual and
   other-filtered datasets, empty groups, over-cap group links and
-  write metadata above 16 KiB, symbolic links (whole-group
+  write metadata above 64 KiB, symbolic links (whole-group
   Unsupported on encounter), B-tree descent beyond Max_Tree_Depth
   levels or Max_Tree_Nodes nodes, groups above Max_Links entries,
   objects above Max_Attrs attributes, names above
@@ -99,7 +104,9 @@ crate/GPR `hd5_spot`.
   path components of `Max_Comp_Len` = 255 bytes, `Max_Attrs` = 64
   attributes per object, `Max_Attr_Name` = 256, `Max_Attr_Data` = 64
   value bytes, `Max_Attr_Msg` = 1024 message bytes,
-  `Max_Chain_Blocks` = 4 continuation blocks per header.
+  `Max_Chain_Blocks` = 4 continuation blocks per header,
+  `Max_Write_Chunks` = 64 chunks per chunked dataset,
+  `Max_Write_Meta` = 65536 bytes of written metadata.
 
 ## 3. Rules
 
@@ -203,8 +210,9 @@ crate/GPR `hd5_spot`.
    segments pack NUL-terminated names with one trailing free block.
    Float datatype messages carry precision - 1 in bytes 2-3 (31/63).
    Each value is at most `Max_Read_Chunk` (1 MiB, `HD5_NO_SPACE`
-   above) and metadata at most `Max_Write_Meta` (16384,
-   Unsupported above).
+   above) and metadata at most `Max_Write_Meta` (65536,
+   Unsupported above; chunked datasets add one B-tree leaf each,
+   up to 5,736 bytes at rank 8).
 15b. Attribute writes (`Writer.Place_Multi_Attrs`,
    `Encode_Attribute_Messages`, `Groups.Create_Multi_File`,
    `hd5_write_multi_file_attrs`) create scalar attributes with the
@@ -223,6 +231,27 @@ crate/GPR `hd5_spot`.
    continuation-block emission, and array/string/enum/compound
    values are `Unsupported` (readers still follow other writers'
    continuations and refuse dense storage honestly).
+15c. Chunked writes (`Writer.Chunk_Btree_Size`,
+   `Encode_Chunk_Btree`, `Dataset_In.Chunk_Rank`/`Chunk_Dims`,
+   `Groups.Create_Multi_File`, `struct hd5_dataset_spec.chunk_rank`)
+   emit one chunk B-tree leaf (type 1, level 0) per chunked dataset.
+   `Chunk_Rank` is 0 for a contiguous dataset; otherwise it equals
+   `Rank` and every chunk dim is 1 .. its dataset dim and divides it
+   exactly, so all chunks share one byte size (1 .. `Max_Read_Chunk`)
+   and the grid holds 1 .. `Max_Write_Chunks` = 64 chunks — the
+   default v1 chunk B-tree capacity (2K entries, K=32). The node is
+   `24 + 64 * (key + 8) + key` bytes with `key = 8 + (Rank+1) * 8`
+   (2,096 .. 5,736), entries in row-major order carrying the logical
+   chunk size (unfiltered: stored = logical), zero filter mask,
+   element origins, and back-to-back payload addresses; the trailing
+   right key is the grid's right edge (dataset dims, element size
+   for the last dimension). The caller's value is one logical
+   row-major buffer; the writer scatters rows into each chunk
+   payload. Payload bytes equal the contiguous form byte for byte
+   once gathered. Non-dividing or zero chunk dims and a chunk rank
+   that differs from `Rank` are `Bad_Layout`; over-64 grids,
+   chunks above 1 MiB, and filtered chunk writing are `Unsupported`
+   (filters remain read-side only in v0.9.0).
 16. The C boundary never propagates an Ada exception. Every wrapper
     catches all exceptions and returns a code; `hd5_last_error` text is
     valid until the next call on the calling thread's sequence. C
@@ -252,7 +281,7 @@ crate/GPR `hd5_spot`.
 
 `alr build`, `scripts/prove.sh` (flow + Silver under a hard memory
 cap, logs in `proof/logs/`), AUnit suites via `alr test` (Superblock + Streaming +
-Symbol + Attributes + Writer + Chunked: 56 routines on synthetic structures
+Symbol + Attributes + Writer + Chunked: 59 routines on synthetic structures
 plus temp-file round trips), `gnatprove --mode=silver --level=2`
 with zero unproved checks, and the E2E oracle
 (`tests/e2e_oracle.sh`): dataset fixtures generated with `h5import`,

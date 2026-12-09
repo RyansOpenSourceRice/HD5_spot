@@ -536,6 +536,160 @@ package body Hd5_Spot.Writer is
       Error := None;
    end Encode_Dataset_Header;
 
+   function Chunk_Btree_Size (Rank : Natural) return Natural
+   is
+      Key : constant Natural := 8 + (Rank + 1) * 8;
+   begin
+      --  24-byte node header, two_k entries of key plus child
+      --  address, then the right key (no child).
+      return 24 + (2 * Chunk_Btree_K) * (Key + 8) + Key;
+   end Chunk_Btree_Size;
+
+   procedure Encode_Chunk_Btree
+     (Buf         : in out Byte_Buffer;
+      Last        : in out Natural;
+      Rank        : Natural;
+      Dims        : Dim_Array;
+      Chunk_Dims  : Dim_Array;
+      Chunk_Count : Natural;
+      Chunk_Bytes : Natural;
+      Elem_Size   : Natural;
+      Data_Addr   : File_Offset;
+      Error       : out Error_Kind)
+   is
+      Node_Sz  : Natural;
+      Key_Sz   : Natural;
+      Entry_Sz : Natural;
+      Start    : Natural;
+      --  Relative write cursor inside the node; the largest node is
+      --  5,736 bytes, so this subtype bounds every index sum.
+      Off      : Natural range 0 .. 6_000;
+      Origin   : Dim_Array := [others => 0];
+      Child    : File_Offset;
+   begin
+      Error := Bad_Layout;
+      if Rank not in 1 .. Max_Dims then
+         return;
+      end if;
+      if Chunk_Count not in 1 .. Max_Write_Chunks then
+         return;
+      end if;
+      if Chunk_Bytes not in 1 .. Max_Read_Chunk then
+         return;
+      end if;
+      if Elem_Size not in 1 | 2 | 4 | 8 then
+         return;
+      end if;
+      for D in 1 .. Rank loop
+         if Dims (D) = 0
+           or else Chunk_Dims (D) = 0
+           or else Chunk_Dims (D) > Dims (D)
+           or else Dims (D) mod Chunk_Dims (D) /= 0
+         then
+            return;
+         end if;
+      end loop;
+      Node_Sz := Chunk_Btree_Size (Rank);
+      Error := No_Space;
+      if Node_Sz > Buf'Length or else Last > Buf'Last - Node_Sz then
+         return;
+      end if;
+      if Last + 1 < Buf'First then
+         Error := Bad_Offset;
+         return;
+      end if;
+
+      Start := Last + 1;
+      for I in 0 .. Node_Sz - 1 loop
+         pragma Loop_Invariant (Start + I <= Buf'Last);
+         Buf (Buffer_Index (Start + I)) := 0;
+      end loop;
+      Buf (Buffer_Index (Start)) := 16#54#;
+      Buf (Buffer_Index (Start + 1)) := 16#52#;
+      Buf (Buffer_Index (Start + 2)) := 16#45#;
+      Buf (Buffer_Index (Start + 3)) := 16#45#;
+      Buf (Buffer_Index (Start + 4)) := 1;
+      Buf (Buffer_Index (Start + 5)) := 0;
+      Put_U16_LE (Buf, Buffer_Index (Start + 6), Unsigned_16 (Chunk_Count));
+      Put_U64_LE (Buf, Buffer_Index (Start + 8), Unsigned_64'Last);
+      Put_U64_LE (Buf, Buffer_Index (Start + 16), Unsigned_64'Last);
+
+      Key_Sz := 8 + (Rank + 1) * 8;
+      Entry_Sz := Key_Sz + 8;
+      if Node_Sz < Entry_Sz + Key_Sz then
+         Error := Bad_Layout;
+         return;
+      end if;
+      Off := 24;
+      for E in 0 .. Chunk_Count - 1 loop
+         pragma Loop_Invariant (Off in 24 .. Node_Sz);
+         pragma Loop_Invariant (Start + Node_Sz - 1 <= Buf'Last);
+         --  A size-formula mismatch becomes an error, never a
+         --  write past the node.
+         if Off > Node_Sz - Entry_Sz then
+            Error := Bad_Layout;
+            return;
+         end if;
+         Put_U32_LE
+           (Buf, Buffer_Index (Start + Off), Unsigned_32 (Chunk_Bytes));
+         Put_U32_LE (Buf, Buffer_Index (Start + Off + 4), 0);
+         for D in 1 .. Rank loop
+            Put_U64_LE
+              (Buf, Buffer_Index (Start + Off + 8 + (D - 1) * 8),
+               Origin (D));
+         end loop;
+         Put_U64_LE
+           (Buf, Buffer_Index (Start + Off + 8 + Rank * 8), 0);
+         --  Unfiltered chunks store exactly Chunk_Bytes, so payloads
+         --  sit back-to-back from Data_Addr.
+         if Data_Addr > Unsigned_64'Last
+           - Unsigned_64 (E) * Unsigned_64 (Chunk_Bytes)
+         then
+            Error := Bad_Offset;
+            return;
+         end if;
+         Child :=
+           Data_Addr + Unsigned_64 (E) * Unsigned_64 (Chunk_Bytes);
+         Put_U64_LE (Buf, Buffer_Index (Start + Off + Key_Sz), Child);
+         --  Row-major odometer: advance the last dimension first.
+         declare
+            D : Natural := Rank;
+         begin
+            loop
+               pragma Loop_Invariant (D in 1 .. Rank);
+               Origin (D) := Origin (D) + Chunk_Dims (D);
+               if Origin (D) < Dims (D) then
+                  exit;
+               end if;
+               Origin (D) := 0;
+               exit when D = 1;
+               D := D - 1;
+            end loop;
+         end;
+         Off := Off + Entry_Sz;
+      end loop;
+
+      --  Right key: the node's right edge (libhdf5's node-creation
+      --  rule, scaled origin plus one chunk, written in elements).
+      if Off > Node_Sz - Key_Sz then
+         Error := Bad_Layout;
+         return;
+      end if;
+      Put_U32_LE (Buf, Buffer_Index (Start + Off), 0);
+      Put_U32_LE (Buf, Buffer_Index (Start + Off + 4), 0);
+      for D in 1 .. Rank loop
+         Put_U64_LE
+           (Buf, Buffer_Index (Start + Off + 8 + (D - 1) * 8),
+            Dims (D));
+      end loop;
+      Put_U64_LE
+        (Buf, Buffer_Index (Start + Off + 8 + Rank * 8),
+         Unsigned_64 (Elem_Size));
+
+      Last := Start + Node_Sz - 1;
+      Error := None;
+   end Encode_Chunk_Btree;
+
    function Attribute_Message_Size (A : Attr_In) return Natural
    is
       --  Total function: clamp the lengths the encoder validates
@@ -760,6 +914,9 @@ package body Hd5_Spot.Writer is
       D_Size    : Natural;
       Data_Addr : File_Offset;
       Data_Size : Unsigned_64;
+      Is_Chunked  : Boolean;
+      Chunk_Dims  : Dim_Array;
+      Chunk_Btree : File_Offset;
       N_Attrs   : Natural;
       Attrs     : Attr_In_Array;
       Idx       : Attr_Index_Array;
@@ -768,6 +925,7 @@ package body Hd5_Spot.Writer is
       Space : Byte_Buffer (1 .. 8 + 8 * Max_Dims) := [others => 0];
       Ts    : Natural;
       Ds    : Natural;
+      Lens  : Natural;
       Base  : Natural;
       Attr_Total : Natural := 0;
       Total : Natural;
@@ -814,7 +972,12 @@ package body Hd5_Spot.Writer is
       end if;
 
       Ds := 8 + Rank * 8;
-      Base := 16 + (8 + Ds) + (8 + Ts) + (8 + 24);
+      --  Contiguous v3 stores 24 bytes; chunked v3 stores version,
+      --  class, dimensionality, B-tree address, then one 4-byte
+      --  chunk size per dimension plus the element size.
+      Lens :=
+        (if Is_Chunked then Pad8 (15 + 4 * Rank) else 24);
+      Base := 16 + (8 + Ds) + (8 + Ts) + (8 + Lens);
       for C in 1 .. N_Attrs loop
          pragma Loop_Invariant (Attr_Total <= Max_Write_Header - 40);
          if Idx (C) not in 1 .. Max_Write_Attrs then
@@ -901,19 +1064,48 @@ package body Hd5_Spot.Writer is
          end if;
       end;
 
-      declare
-         Field : Byte_Buffer (1 .. 24) := [others => 0];
-      begin
-         Field (1) := 3;
-         Field (2) := Layout_Contiguous;
-         Put_Offset_LE (Field, 3, Data_Addr, Write_Offset_Size);
-         Put_Offset_LE (Field, 11, Data_Size, Write_Length_Size);
-         Emit_Message (Buf, Last, Msg_Data_Layout, Field, 24, E);
-         if E /= None then
-            Error := E;
-            return;
-         end if;
-      end;
+      if Is_Chunked then
+         declare
+            Field : Byte_Buffer (1 .. 64) := [others => 0];
+         begin
+            Field (1) := 3;
+            Field (2) := Layout_Chunked;
+            Field (3) := Unsigned_8 (Rank + 1);
+            Put_Offset_LE (Field, 4, Chunk_Btree, Write_Offset_Size);
+            for D in 1 .. Rank loop
+               if Chunk_Dims (D) = 0
+                 or else Chunk_Dims (D) > Unsigned_64 (Unsigned_32'Last)
+               then
+                  Error := Bad_Layout;
+                  return;
+               end if;
+               Put_U32_LE
+                 (Field, Buffer_Index (12 + (D - 1) * 4),
+                  Unsigned_32 (Chunk_Dims (D)));
+            end loop;
+            Put_U32_LE
+              (Field, Buffer_Index (12 + Rank * 4), Unsigned_32 (D_Size));
+            Emit_Message (Buf, Last, Msg_Data_Layout, Field, Lens, E);
+            if E /= None then
+               Error := E;
+               return;
+            end if;
+         end;
+      else
+         declare
+            Field : Byte_Buffer (1 .. 24) := [others => 0];
+         begin
+            Field (1) := 3;
+            Field (2) := Layout_Contiguous;
+            Put_Offset_LE (Field, 3, Data_Addr, Write_Offset_Size);
+            Put_Offset_LE (Field, 11, Data_Size, Write_Length_Size);
+            Emit_Message (Buf, Last, Msg_Data_Layout, Field, 24, E);
+            if E /= None then
+               Error := E;
+               return;
+            end if;
+         end;
+      end if;
 
       Encode_Attribute_Messages (Buf, Last, N_Attrs, Attrs, Idx, E);
       if E /= None then
@@ -1126,6 +1318,8 @@ package body Hd5_Spot.Writer is
       D_Flags  : Unsigned_8;
       D_Size   : Natural;
       Data_Len : Unsigned_64;
+      Chunk_Rank : Natural range 0 .. Max_Dims;
+      Chunk_Dims : Dim_Array;
    end record;
 
    type Plan_Dataset_Array is
@@ -1153,6 +1347,12 @@ package body Hd5_Spot.Writer is
      array (1 .. Max_Write_Groups) of Seg_Length;
    type Node_Size_Array is
      array (1 .. Max_Write_Datasets) of Node_Size;
+   subtype Chunk_Count is Natural range 0 .. Max_Write_Chunks;
+   subtype Chunk_Length is Natural range 0 .. Max_Read_Chunk;
+   type Chunk_Count_Array is
+     array (1 .. Max_Write_Datasets) of Chunk_Count;
+   type Chunk_Length_Array is
+     array (1 .. Max_Write_Datasets) of Chunk_Length;
    subtype Attr_Count is Natural range 0 .. Max_Attrs_Per_Object;
    type Attr_Row_Array_G is
      array (1 .. Max_Write_Groups) of Attr_Index_Array;
@@ -1177,6 +1377,8 @@ package body Hd5_Spot.Writer is
       CIdx   : Child_Index_Row_Array;
       SegL   : Seg_Length_Array;
       HdrN   : Node_Size_Array;
+      ChunkN : Chunk_Count_Array;
+      ChunkB : Chunk_Length_Array;
       GrpHdrN : Group_Header_Array;
       AGIdx  : Attr_Row_Array_G;
       AGCount : Attr_Count_Array_G;
@@ -1325,6 +1527,76 @@ package body Hd5_Spot.Writer is
                return;
             end if;
          end;
+
+         --  Chunked requests: property present (Chunk_Rank = Rank),
+         --  each chunk dim divides its dataset dim, the grid fits
+         --  one leaf, and one chunk fits the 1 MiB read cap.
+         if Datasets (I).Chunk_Rank /= 0 then
+            if Datasets (I).Chunk_Rank /= Datasets (I).Rank then
+               return;
+            end if;
+            declare
+               CE : Unsigned_64 := 1;
+               NC : Unsigned_64 := 1;
+            begin
+               for D in 1 .. Datasets (I).Rank loop
+                  declare
+                     CD : constant Unsigned_64 :=
+                       Datasets (I).Chunk_Dims (D);
+                     DM : constant Unsigned_64 := Datasets (I).Dims (D);
+                  begin
+                     if CD = 0 or else CD > DM
+                       or else DM mod CD /= 0
+                     then
+                        return;
+                     end if;
+                     if CE > Unsigned_64'Last / CD then
+                        Error := Unsupported;
+                        return;
+                     end if;
+                     CE := CE * CD;
+                     declare
+                        G : constant Unsigned_64 := DM / CD;
+                     begin
+                        if G = 0
+                          or else G > Unsigned_64 (Max_Write_Chunks)
+                        then
+                           Error := Unsupported;
+                           return;
+                        end if;
+                        if NC > Unsigned_64 (Max_Write_Chunks) / G then
+                           Error := Unsupported;
+                           return;
+                        end if;
+                        NC := NC * G;
+                     end;
+                  end;
+               end loop;
+               if CE > Unsigned_64'Last
+                 / Unsigned_64 (Datasets (I).D_Size)
+               then
+                  Error := Unsupported;
+                  return;
+               end if;
+               declare
+                  CB : constant Unsigned_64 :=
+                    CE * Unsigned_64 (Datasets (I).D_Size);
+               begin
+                  if CB = 0
+                    or else CB > Unsigned_64 (Max_Read_Chunk)
+                  then
+                     Error := Unsupported;
+                     return;
+                  end if;
+                  if NC = 0
+                    or else CB > Unsigned_64'Last / NC
+                    or else CB * NC /= Datasets (I).Data_Len
+                  then
+                     return;
+                  end if;
+               end;
+            end;
+         end if;
       end loop;
       Error := Bad_Layout;
 
@@ -1578,6 +1850,7 @@ package body Hd5_Spot.Writer is
       for I in 1 .. S.Num_D loop
          if Datasets (I).Path_Len > Max_Write_Path
            or else Datasets (I).Rank > Max_Dims
+           or else Datasets (I).Chunk_Rank > Max_Dims
          then
             return;
          end if;
@@ -1589,7 +1862,9 @@ package body Hd5_Spot.Writer is
             D_Class  => Datasets (I).D_Class,
             D_Flags  => Datasets (I).D_Flags,
             D_Size   => Datasets (I).D_Size,
-            Data_Len => Datasets (I).Data_Len);
+            Data_Len => Datasets (I).Data_Len,
+            Chunk_Rank => Datasets (I).Chunk_Rank,
+            Chunk_Dims => Datasets (I).Chunk_Dims);
       end loop;
 
       Ok := True;
@@ -1825,8 +2100,76 @@ package body Hd5_Spot.Writer is
             Ds : constant Natural := 8 + S.DTab (D).Rank * 8;
             Ts : constant Natural :=
               (if S.DTab (D).D_Class = Class_Floating then 24 else 16);
-            Hn : constant Natural := 16 + (8 + Ds) + (8 + Ts) + (8 + 24);
+            Lens : Natural;
+            Hn : Natural;
          begin
+            if S.DTab (D).D_Size not in 1 | 2 | 4 | 8 then
+               Error := Bad_Layout;
+               return;
+            end if;
+            if S.DTab (D).Chunk_Rank = 0 then
+               Lens := 24;
+               S.ChunkN (D) := 0;
+               S.ChunkB (D) := 0;
+            else
+               declare
+                  CE : Unsigned_64 := 1;
+                  NC : Unsigned_64 := 1;
+               begin
+                  for K in 1 .. S.DTab (D).Rank loop
+                     declare
+                        CD : constant Unsigned_64 :=
+                          S.DTab (D).Chunk_Dims (K);
+                        DM : constant Unsigned_64 := S.DTab (D).Dims (K);
+                     begin
+                        if CD = 0 or else CD > DM
+                          or else DM mod CD /= 0
+                        then
+                           Error := Bad_Layout;
+                           return;
+                        end if;
+                        if CE > Unsigned_64'Last / CD then
+                           Error := Unsupported;
+                           return;
+                        end if;
+                        CE := CE * CD;
+                        declare
+                           G : constant Unsigned_64 := DM / CD;
+                        begin
+                           if G = 0
+                             or else NC > Unsigned_64 (Max_Write_Chunks) / G
+                           then
+                              Error := Unsupported;
+                              return;
+                           end if;
+                           NC := NC * G;
+                        end;
+                     end;
+                  end loop;
+                  if CE > Unsigned_64'Last
+                    / Unsigned_64 (S.DTab (D).D_Size)
+                  then
+                     Error := Unsupported;
+                     return;
+                  end if;
+                  declare
+                     CB : constant Unsigned_64 :=
+                       CE * Unsigned_64 (S.DTab (D).D_Size);
+                  begin
+                     if CB = 0
+                       or else CB > Unsigned_64 (Max_Read_Chunk)
+                       or else NC not in 1 .. Unsigned_64 (Max_Write_Chunks)
+                     then
+                        Error := Unsupported;
+                        return;
+                     end if;
+                     S.ChunkN (D) := Natural (NC);
+                     S.ChunkB (D) := Natural (CB);
+                  end;
+                  Lens := Pad8 (15 + 4 * S.DTab (D).Rank);
+               end;
+            end if;
+            Hn := 16 + (8 + Ds) + (8 + Ts) + (8 + Lens);
             if Hn > 4_096 then
                Error := Unsupported;
                return;
@@ -2053,6 +2396,8 @@ package body Hd5_Spot.Writer is
       for D in 1 .. S.Num_D loop
          S.Layout.Datasets (D).Path_Len := S.DTab (D).Path_Len;
          S.Layout.Datasets (D).Path := S.DTab (D).Path;
+         S.Layout.Datasets (D).Rank := S.DTab (D).Rank;
+         S.Layout.Datasets (D).Dims := S.DTab (D).Dims;
          S.Layout.Datasets (D).Header_Addr := Cur;
          S.Layout.Datasets (D).Header_Size := S.HdrN (D);
          if Cur > Unsigned_64'Last - Unsigned_64 (S.HdrN (D)) then
@@ -2061,8 +2406,34 @@ package body Hd5_Spot.Writer is
          end if;
          Cur := Cur + Unsigned_64 (S.HdrN (D));
          S.Layout.Datasets (D).Data_Size := S.DTab (D).Data_Len;
+         S.Layout.Datasets (D).Is_Chunked := S.DTab (D).Chunk_Rank /= 0;
+         S.Layout.Datasets (D).Chunk_Rank := S.DTab (D).Chunk_Rank;
+         S.Layout.Datasets (D).Chunk_Dims := S.DTab (D).Chunk_Dims;
+         S.Layout.Datasets (D).Chunk_Count := S.ChunkN (D);
+         S.Layout.Datasets (D).Chunk_Bytes := S.ChunkB (D);
+         S.Layout.Datasets (D).Elem_Size := S.DTab (D).D_Size;
+         S.Layout.Datasets (D).Chunk_Btree_Addr := 0;
          S.Layout.Datasets (D).N_Attrs := S.ADCount (D);
          S.Layout.Datasets (D).Attr_Idx := S.ADIdx (D);
+      end loop;
+      --  One chunk B-tree leaf per chunked dataset, after every
+      --  dataset header and before the payloads.
+      for D in 1 .. S.Num_D loop
+         if S.DTab (D).Chunk_Rank /= 0 then
+            if S.DTab (D).Rank not in 1 .. Max_Dims then
+               Error := Bad_Layout;
+               return;
+            end if;
+            S.Layout.Datasets (D).Chunk_Btree_Addr := Cur;
+            if Cur > Unsigned_64'Last
+              - Unsigned_64 (Chunk_Btree_Size (S.DTab (D).Rank))
+            then
+               Error := Bad_Offset;
+               return;
+            end if;
+            Cur := Cur
+              + Unsigned_64 (Chunk_Btree_Size (S.DTab (D).Rank));
+         end if;
       end loop;
       S.Layout.Meta_End := Cur;
       if S.Layout.Meta_End > Unsigned_64 (Max_Write_Meta) then
@@ -2166,7 +2537,8 @@ package body Hd5_Spot.Writer is
          DTab   => [others =>
                       (Path_Len => 0, Path => [others => 0], Rank => 0,
                        Dims => [others => 0], D_Class => 0, D_Flags => 0,
-                       D_Size => 0, Data_Len => 0)],
+                       D_Size => 0, Data_Len => 0,
+                       Chunk_Rank => 0, Chunk_Dims => [others => 0])],
          Num_D  => 0,
          Cnt    => [others => 0],
          CNam   => [others => [others => [others => 0]]],
@@ -2175,6 +2547,8 @@ package body Hd5_Spot.Writer is
          CIdx   => [others => [others => 0]],
          SegL   => [others => 0],
          HdrN   => [others => 0],
+         ChunkN => [others => 0],
+         ChunkB => [others => 0],
          GrpHdrN => [others => 0],
          AGIdx  => [others => [others => 0]],
          AGCount => [others => 0],
@@ -2202,6 +2576,12 @@ package body Hd5_Spot.Writer is
                              (Path_Len => 0, Path => [others => 0],
                               Header_Addr => 0, Header_Size => 0,
                               Data_Addr => 0, Data_Size => 0,
+                              Rank => 0, Dims => [others => 0],
+                              Is_Chunked => False, Chunk_Rank => 0,
+                              Chunk_Dims => [others => 0],
+                              Chunk_Count => 0, Chunk_Bytes => 0,
+                              Elem_Size => 0,
+                              Chunk_Btree_Addr => 0,
                               N_Attrs => 0, Attr_Idx => [others => 0])],
             Eof_At     => 0,
             Meta_End   => 0));
