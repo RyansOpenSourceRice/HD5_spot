@@ -83,8 +83,12 @@ int hd5_read_attr(int handle, const char *obj_path, const char *name,
  * by name bytes). dtype_class is 0 (signed int), 1 (float),
  * 2 (unsigned int); each len must equal its exact product and be at
  * most 1 MiB (HD5_NO_SPACE above). Empty groups, over-cap links, and
- * metadata above 16 KiB report HD5_UNSUPPORTED. Existing files are
- * truncated; partial files may remain on HD5_IO_ERROR. */
+ * metadata above 64 KiB report HD5_UNSUPPORTED. Existing files are
+ * truncated; partial files may remain on HD5_IO_ERROR.
+ *
+ * Zero-initialise the struct (e.g. memset) before filling it: fields
+ * appended after a release default to contiguous when zero, and a
+ * nonzero chunk_rank that does not describe a valid grid is rejected. */
 struct hd5_dataset_spec {
   const char *path;
   int rank;
@@ -93,6 +97,13 @@ struct hd5_dataset_spec {
   int dtype_size;
   const void *data;
   unsigned long long len;
+  /* Chunking property (H5Pset_chunk equivalent). chunk_rank = 0 keeps
+   * the dataset contiguous; otherwise chunk_rank must equal rank and
+   * chunk_dims holds one chunk size per dimension, each dividing its
+   * dimension exactly. At most 64 chunks per dataset and at most 1 MiB
+   * per chunk; filtered and partial-edge chunks are not written yet. */
+  int chunk_rank;
+  unsigned long long chunk_dims[8];
 };
 
 int hd5_write_multi_file(const char *file,

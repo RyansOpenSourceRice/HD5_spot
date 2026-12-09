@@ -29,6 +29,7 @@ int main(int argc, char **argv) {
   double scale = 1.5;
   const char *groups[1] = {"grp"};
   struct hd5_dataset_spec ds[1];
+  memset(ds, 0, sizeof ds);
   struct hd5_attr_spec at[3];
   int i;
 

@@ -13,10 +13,10 @@ is SPARK Silver plus tests — not the end state.
 > It reads a subset (superblock versions 0/2/3, contiguous little-endian
 > integer/float datasets, scalar little-endian integer/float attributes,
 > old-style groups) through a streaming API, writes nested
-> multi-dataset files (8 groups / 8 datasets / 16 KiB metadata caps)
-> of contiguous little-endian integer/float datasets with
-> creation-time scalar attributes (8 per object, 64 bytes each), and
-> reads
+> multi-dataset files (8 groups / 8 datasets / 64 KiB metadata caps)
+> of contiguous or single-leaf chunked little-endian integer/float
+> datasets (64 chunks, 1 MiB per chunk) with creation-time scalar
+> attributes (8 per object, 64 bytes each), and reads
 > chunked datasets (single leaf B-tree, exact division, 64-chunk cap)
 > with shuffle/deflate filters via the C zlib shim (1 MiB chunk cap).
 > Other filters, compressed,
@@ -51,7 +51,7 @@ include/    public C header (hd5_spot.h)
 tests/      AUnit suites + runner (tests.gpr),
             E2E oracle (e2e_oracle.sh), differential compat (compat.sh),
             C smoke/write (c_smoke.gpr)
-examples/   open_info / read_chunk / stream_sum / list_group / read_dataset / list_attrs / read_attr / write_dataset / write_multi / write_attrs
+examples/   open_info / read_chunk / stream_sum / list_group / read_dataset / list_attrs / read_attr / write_dataset / write_multi / write_attrs / write_chunked
 ```
 
 ## Build / test / prove

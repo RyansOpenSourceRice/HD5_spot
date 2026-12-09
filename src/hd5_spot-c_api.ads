@@ -115,6 +115,9 @@ package Hd5_Spot.C_API is
      array (0 .. 7) of aliased unsigned_long_long;
    pragma Convention (C, C_Dims_Array);
 
+   --  Layout mirrors struct hd5_dataset_spec. Chunk_Rank is 0 for a
+   --  contiguous dataset; otherwise it equals Rank and Chunk_Dims
+   --  holds one dividing chunk size per dimension.
    type C_Dataset_In is record
       Path        : Interfaces.C.Strings.chars_ptr;
       Rank        : int;
@@ -123,6 +126,8 @@ package Hd5_Spot.C_API is
       Dtype_Size  : int;
       Data        : System.Address;
       Len         : unsigned_long_long;
+      Chunk_Rank  : int;
+      Chunk_Dims  : C_Dims_Array;
    end record;
    pragma Convention (C, C_Dataset_In);
 

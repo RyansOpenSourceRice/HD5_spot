@@ -786,6 +786,130 @@ package body Hd5_Spot.Groups is
       Error := E;
    end Resolve_Chunk_List;
 
+   --  Write one chunked dataset: split the caller's row-major value
+   --  into equal-sized chunk payloads (rows are contiguous in the
+   --  last dimension) and write each at its planned address. The
+   --  value cap keeps the staging buffer fixed at 1 MiB.
+   procedure Write_Chunked_Value
+     (H           : Handle;
+      Src         : System.Address;
+      Rank        : Natural;
+      Dims        : Dataset.Dim_Array;
+      Chunk_Dims  : Dataset.Dim_Array;
+      Elem_Size   : Natural;
+      Chunk_Count : Natural;
+      Chunk_Bytes : Natural;
+      File_Addr   : File_Offset;
+      Tmp         : in out Byte_Buffer;
+      Error       : out Error_Kind)
+   is
+      use System.Storage_Elements;
+      Stride : Dataset.Dim_Array := [others => 1];
+      Origin : Dataset.Dim_Array := [others => 0];
+      Pos    : Dataset.Dim_Array := [others => 0];
+      Row_Len : Natural;
+      Rows    : Natural;
+      Off     : Unsigned_64;
+      Base    : Unsigned_64;
+      E2      : Error_Kind;
+   begin
+      Error := Bad_Layout;
+      if Rank not in 1 .. Dataset.Max_Dims
+        or else Elem_Size not in 1 | 2 | 4 | 8
+        or else Chunk_Count not in 1 .. Hd5_Spot.Writer.Max_Write_Chunks
+        or else Chunk_Bytes not in 1 .. Max_Read_Chunk
+        or else Chunk_Bytes > Tmp'Length
+      then
+         return;
+      end if;
+      if Chunk_Dims (Rank) = 0
+        or else Chunk_Dims (Rank) > Unsigned_64 (Natural'Last / Elem_Size)
+      then
+         return;
+      end if;
+      Row_Len := Natural (Chunk_Dims (Rank)) * Elem_Size;
+      if Row_Len = 0 or else Chunk_Bytes mod Row_Len /= 0 then
+         return;
+      end if;
+      Rows := Chunk_Bytes / Row_Len;
+
+      --  Row-major strides in elements (last dimension contiguous).
+      Stride (Rank) := 1;
+      for D in reverse 1 .. Rank - 1 loop
+         Stride (D) := Stride (D + 1) * Dims (D + 1);
+      end loop;
+
+      for C in 0 .. Chunk_Count - 1 loop
+         Pos := [others => 0];
+         for R in 0 .. Rows - 1 loop
+            Off := Origin (Rank);
+            for D in 1 .. Rank - 1 loop
+               Off := Off + (Origin (D) + Pos (D)) * Stride (D);
+            end loop;
+            if Off > Unsigned_64'Last / Unsigned_64 (Elem_Size) then
+               Error := Bad_Offset;
+               return;
+            end if;
+            Base := Off * Unsigned_64 (Elem_Size);
+            if Base > Unsigned_64'Last
+              - Unsigned_64 (Natural (R) * Row_Len)
+              - Unsigned_64 (Row_Len)
+            then
+               Error := Bad_Offset;
+               return;
+            end if;
+            for B in 0 .. Row_Len - 1 loop
+               Tmp (Buffer_Index (Natural (R) * Row_Len + B + 1)) :=
+                 U8_Overlay.To_Pointer
+                   (Src + Storage_Offset (Base + Unsigned_64 (B))).all;
+            end loop;
+            --  Next row: last non-final dimension increments fastest.
+            declare
+               D : Natural := Rank - 1;
+            begin
+               while D >= 1 loop
+                  Pos (D) := Pos (D) + 1;
+                  if Pos (D) < Chunk_Dims (D) then
+                     exit;
+                  end if;
+                  Pos (D) := 0;
+                  D := D - 1;
+               end loop;
+            end;
+         end loop;
+
+         if File_Addr > Unsigned_64'Last
+           - Unsigned_64 (C) * Unsigned_64 (Chunk_Bytes)
+         then
+            Error := Bad_Offset;
+            return;
+         end if;
+         Stream_File.Write_At
+           (H, File_Addr + Unsigned_64 (C) * Unsigned_64 (Chunk_Bytes),
+            Tmp (Tmp'First .. Tmp'First + Chunk_Bytes - 1), E2);
+         if E2 /= None then
+            Error := E2;
+            return;
+         end if;
+
+         --  Next chunk: row-major odometer over the chunk grid.
+         declare
+            D : Natural := Rank;
+         begin
+            loop
+               Origin (D) := Origin (D) + Chunk_Dims (D);
+               if Origin (D) < Dims (D) then
+                  exit;
+               end if;
+               Origin (D) := 0;
+               exit when D = 1;
+               D := D - 1;
+            end loop;
+         end;
+      end loop;
+      Error := None;
+   end Write_Chunked_Value;
+
    procedure Create_Multi_File
      (File_Path  : String;
       N_Groups   : Natural;
@@ -803,7 +927,7 @@ package body Hd5_Spot.Groups is
       WDatasets : Dataset_In_Array;
       WAttrs  : Attr_In_Array;
       Layout  : Multi_Layout;
-      Img     : Byte_Buffer (1 .. Buffer_Index (16_384));
+      Img     : Byte_Buffer (1 .. Buffer_Index (Max_Write_Meta));
       Last    : Natural := 0;
       H       : Stream_File.Handle;
       E       : Error_Kind;
@@ -844,7 +968,8 @@ package body Hd5_Spot.Groups is
            (Path_Len => 0, Path => [others => 0],
             Rank => 0, Dims => [others => 0],
             D_Class => 16#FF#, D_Flags => 0, D_Size => 0,
-            Data_Len => 0);
+            Data_Len => 0, Chunk_Rank => 0,
+            Chunk_Dims => [others => 0]);
          exit when I > N_Datasets;
          if Datasets (I).Path_Len = 0
            or else Datasets (I).Path_Len > 256
@@ -881,6 +1006,12 @@ package body Hd5_Spot.Groups is
          WDatasets (I).D_Flags := Datasets (I).D_Flags;
          WDatasets (I).D_Size := Datasets (I).D_Size;
          WDatasets (I).Data_Len := Datasets (I).Data_Len;
+         if Datasets (I).Chunk_Rank > Dataset.Max_Dims then
+            Error := Bad_Layout;
+            return;
+         end if;
+         WDatasets (I).Chunk_Rank := Datasets (I).Chunk_Rank;
+         WDatasets (I).Chunk_Dims := Datasets (I).Chunk_Dims;
       end loop;
 
       for A in 1 .. Max_Write_Attrs loop
@@ -932,7 +1063,7 @@ package body Hd5_Spot.Groups is
          return;
       end if;
       if Layout.Meta_End = 0
-        or else Layout.Meta_End > File_Offset (16_384)
+        or else Layout.Meta_End > File_Offset (Max_Write_Meta)
       then
          Error := Unsupported;
          return;
@@ -1057,6 +1188,9 @@ package body Hd5_Spot.Groups is
                Datasets (Found).D_Flags, Datasets (Found).D_Size,
                Layout.Datasets (D).Data_Addr,
                Layout.Datasets (D).Data_Size,
+               Layout.Datasets (D).Is_Chunked,
+               Layout.Datasets (D).Chunk_Dims,
+               Layout.Datasets (D).Chunk_Btree_Addr,
                Layout.Datasets (D).N_Attrs, WAttrs,
                Layout.Datasets (D).Attr_Idx, E);
             if E /= None then
@@ -1070,14 +1204,40 @@ package body Hd5_Spot.Groups is
                   Error := Bad_Layout;
                   return;
                end if;
-            else
-               if File_Offset (Last) /= Layout.Meta_End then
-                  Error := Bad_Layout;
-                  return;
-               end if;
             end if;
          end;
       end loop;
+
+      --  One chunk B-tree leaf per chunked dataset, after every
+      --  dataset header and before the payloads.
+      for D in 1 .. Layout.N_Datasets loop
+         if Layout.Datasets (D).Is_Chunked then
+            if File_Offset (Last)
+              /= Layout.Datasets (D).Chunk_Btree_Addr
+            then
+               Error := Bad_Layout;
+               return;
+            end if;
+            Encode_Chunk_Btree
+              (Img, Last,
+               Layout.Datasets (D).Rank,
+               Layout.Datasets (D).Dims,
+               Layout.Datasets (D).Chunk_Dims,
+               Layout.Datasets (D).Chunk_Count,
+               Layout.Datasets (D).Chunk_Bytes,
+               Layout.Datasets (D).Elem_Size,
+               Layout.Datasets (D).Data_Addr,
+               E);
+            if E /= None then
+               Error := E;
+               return;
+            end if;
+         end if;
+      end loop;
+      if File_Offset (Last) /= Layout.Meta_End then
+         Error := Bad_Layout;
+         return;
+      end if;
 
       Stream_File.Create_Write (File_Path, H, E);
       if E /= None then
@@ -1134,32 +1294,47 @@ package body Hd5_Spot.Groups is
                Error := Bad_Layout;
                return;
             end if;
-            while Sent < Datasets (Found).Data_Len loop
-               declare
-                  Want : constant Unsigned_64 :=
-                    Unsigned_64'Min
-                      (Datasets (Found).Data_Len - Sent,
-                       Unsigned_64 (Max_Read_Chunk));
-                  Got : constant Natural := Natural (Want);
-               begin
-                  for I in 1 .. Got loop
-                     Tmp (Buffer_Index (I)) :=
-                       U8_Overlay.To_Pointer
-                         (Datasets (Found).Data_Addr
-                          + Storage_Offset (Sent)
-                          + Storage_Offset (I - 1)).all;
-                  end loop;
-                  Stream_File.Write_At
-                    (H, Layout.Datasets (D).Data_Addr + Sent,
-                     Tmp (Tmp'First .. Tmp'First + Got - 1), E);
-                  if E /= None then
-                     Stream_File.Close (H);
-                     Error := E;
-                     return;
-                  end if;
-                  Sent := Sent + Want;
-               end;
-            end loop;
+            if Layout.Datasets (D).Is_Chunked then
+               Write_Chunked_Value
+                 (H, Datasets (Found).Data_Addr,
+                  Datasets (Found).Rank, Datasets (Found).Dims,
+                  Datasets (Found).Chunk_Dims, Datasets (Found).D_Size,
+                  Layout.Datasets (D).Chunk_Count,
+                  Layout.Datasets (D).Chunk_Bytes,
+                  Layout.Datasets (D).Data_Addr, Tmp, E);
+               if E /= None then
+                  Stream_File.Close (H);
+                  Error := E;
+                  return;
+               end if;
+            else
+               while Sent < Datasets (Found).Data_Len loop
+                  declare
+                     Want : constant Unsigned_64 :=
+                       Unsigned_64'Min
+                         (Datasets (Found).Data_Len - Sent,
+                          Unsigned_64 (Max_Read_Chunk));
+                     Got : constant Natural := Natural (Want);
+                  begin
+                     for I in 1 .. Got loop
+                        Tmp (Buffer_Index (I)) :=
+                          U8_Overlay.To_Pointer
+                            (Datasets (Found).Data_Addr
+                             + Storage_Offset (Sent)
+                             + Storage_Offset (I - 1)).all;
+                     end loop;
+                     Stream_File.Write_At
+                       (H, Layout.Datasets (D).Data_Addr + Sent,
+                        Tmp (Tmp'First .. Tmp'First + Got - 1), E);
+                     if E /= None then
+                        Stream_File.Close (H);
+                        Error := E;
+                        return;
+                     end if;
+                     Sent := Sent + Want;
+                  end;
+               end loop;
+            end if;
          end;
       end loop;
       Stream_File.Close (H);

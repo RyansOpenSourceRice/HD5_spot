@@ -151,7 +151,9 @@ package Hd5_Spot.Groups is
 
    --  One dataset to write: full Path (parent "" means root),
    --  header fields as in Create_Dataset_File, Data_Addr/Len for
-   --  the streamed value (each at most Max_Read_Chunk).
+   --  the streamed value (each at most Max_Read_Chunk). Chunk_Rank
+   --  is 0 for a contiguous dataset; otherwise it equals Rank and
+   --  Chunk_Dims holds one dividing chunk size per dimension.
    type Dataset_Spec is record
       Path_Len  : Natural;
       Path      : String (1 .. 256);
@@ -162,6 +164,8 @@ package Hd5_Spot.Groups is
       D_Size    : Natural;
       Data_Addr : System.Address;
       Data_Len  : Unsigned_64;
+      Chunk_Rank : Natural;
+      Chunk_Dims : Dataset.Dim_Array;
    end record;
 
    type Dataset_Spec_Array is

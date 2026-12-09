@@ -633,7 +633,8 @@ package body Hd5_Spot.C_API is
            (Path_Len => 0, Path => [others => ' '], Rank => 0,
             Dims => [others => 0], D_Class => 0, D_Flags => 0,
             D_Size => 0, Data_Addr => System.Null_Address,
-            Data_Len => 0);
+            Data_Len => 0, Chunk_Rank => 0,
+            Chunk_Dims => [others => 0]);
       end loop;
       for A in A_Array'Range loop
          A_Array (A) :=
@@ -790,6 +791,15 @@ package body Hd5_Spot.C_API is
                D_Array (D + 1).D_Size := D_Size;
                D_Array (D + 1).Data_Addr := DS.Data;
                D_Array (D + 1).Data_Len := Unsigned_64 (DS.Len);
+               if DS.Chunk_Rank < 0 or else DS.Chunk_Rank > 8 then
+                  Note (Bad_Layout);
+                  return HD5_BAD_LAYOUT;
+               end if;
+               D_Array (D + 1).Chunk_Rank := Natural (DS.Chunk_Rank);
+               for K in 1 .. Natural (DS.Chunk_Rank) loop
+                  D_Array (D + 1).Chunk_Dims (K) :=
+                    Unsigned_64 (DS.Chunk_Dims (K - 1));
+               end loop;
             end;
          end loop;
          Num_A := Natural (Nattrs);

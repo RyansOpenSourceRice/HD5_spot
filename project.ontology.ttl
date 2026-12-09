@@ -107,7 +107,7 @@ pref:M_V080 a pref:Milestone ;
 
 pref:M_V090 a pref:Milestone ;
     rdfs:label "v0.9.0 chunked writes" ;
-    pref:status "not-started" .
+    pref:status "complete" .
 
 pref:M_V100 a pref:Milestone ;
     rdfs:label "v0.10.0+ compact datasets, dense attributes, object header v2" ;

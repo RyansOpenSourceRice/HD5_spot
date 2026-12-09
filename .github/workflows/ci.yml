@@ -61,7 +61,7 @@ jobs:
           alr -n build
           alr exec -- gprbuild -P examples/examples.gpr
 
-      - name: AUnit suites (56 routines)
+      - name: AUnit suites (59 routines)
         run: alr -n test
 
       - name: E2E oracle (needs hdf5-tools + h5py)

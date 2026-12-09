@@ -44,7 +44,19 @@ package Hd5_Spot.Writer is
    Max_Write_Groups : constant Positive := 8;
    Max_Write_Datasets : constant Positive := 8;
    Max_Write_Path : constant Positive := 256;
-   Max_Write_Meta : constant Positive := 16_384;
+   --  Metadata budget. Chunked datasets add one chunk B-tree node
+   --  each (up to 5,736 bytes at rank 8), so eight chunked datasets
+   --  need about 46 KiB of nodes alone. The image stays a fixed
+   --  buffer; only the bound moved.
+   Max_Write_Meta : constant Positive := 65_536;
+
+   --  Chunked-write subset (v0.9.0). Chunk dims divide their dataset
+   --  dims exactly, so every chunk has the same byte size (the
+   --  reader's exact-division rule). One leaf B-tree node holds at
+   --  most Max_Write_Chunks entries: a default v1 chunk B-tree node
+   --  is 2K entries with K=32.
+   Max_Write_Chunks : constant Positive := 64;
+   Chunk_Btree_K    : constant Positive := 32;
 
    --  Attribute subset written with the file (creation-time only;
    --  in-place append is a later milestone). Scalar little-endian
@@ -196,6 +208,11 @@ package Hd5_Spot.Writer is
       D_Flags  : Unsigned_8;
       D_Size   : Natural;
       Data_Len : Unsigned_64;
+      --  Chunk_Rank = 0 writes a contiguous dataset (v3 layout).
+      --  Otherwise it must equal Rank and Chunk_Dims holds one
+      --  dividing chunk size per dimension.
+      Chunk_Rank : Natural;
+      Chunk_Dims : Dim_Array;
    end record;
 
    type Dataset_In_Array is
@@ -266,6 +283,18 @@ package Hd5_Spot.Writer is
       Header_Size : Natural;
       Data_Addr   : File_Offset;
       Data_Size   : Unsigned_64;
+      --  Chunked datasets add one leaf B-tree node between the
+      --  headers and the payloads; payloads stay back-to-back with
+      --  one equal-sized chunk per entry (Data_Size = count * bytes).
+      Rank             : Natural;
+      Dims             : Dim_Array;
+      Is_Chunked       : Boolean;
+      Chunk_Rank       : Natural;
+      Chunk_Dims       : Dim_Array;
+      Chunk_Count      : Natural;
+      Chunk_Bytes      : Natural;
+      Elem_Size        : Natural;
+      Chunk_Btree_Addr : File_Offset;
       N_Attrs     : Natural;
       Attr_Idx    : Attr_Index_Array;
    end record;
@@ -359,6 +388,44 @@ package Hd5_Spot.Writer is
        and then D_Size in 1 | 2 | 4 | 8
        and then Buf'Last <= Buffer_Index'Last - 16_384;
 
+   --  On-disk size of one v1 chunk B-tree node (type 1, level 0) for
+   --  Rank dimensions: 24-byte header, 2K entries of key (stored
+   --  size + mask + Rank+1 offsets) plus the 8-byte child address,
+   --  and the trailing right key. K=32 (two_k = 64) matches
+   --  libhdf5's default chunk B-tree and the reader's 64-chunk cap.
+   function Chunk_Btree_Size (Rank : Natural) return Natural
+   with
+     Pre => Rank in 1 .. Max_Dims,
+     Post => Chunk_Btree_Size'Result in 2_096 .. 5_736;
+
+   --  Encode one v1 chunk B-tree leaf (TREE, type 1, level 0) with
+   --  Chunk_Count entries in row-major order. Each entry carries the
+   --  equal logical chunk size (unfiltered: stored = logical), zero
+   --  filter mask, its element origin, and the chunk payload address
+   --  (Data_Addr + E * Chunk_Bytes). The trailing right key is the
+   --  dataset's right edge (Dims for every data dimension, D_Size
+   --  for the element dimension), the libhdf5 node-creation rule.
+   --  Unused entries and the tail stay zero.
+   procedure Encode_Chunk_Btree
+     (Buf         : in out Byte_Buffer;
+      Last        : in out Natural;
+      Rank        : Natural;
+      Dims        : Dim_Array;
+      Chunk_Dims  : Dim_Array;
+      Chunk_Count : Natural;
+      Chunk_Bytes : Natural;
+      Elem_Size   : Natural;
+      Data_Addr   : File_Offset;
+      Error       : out Error_Kind)
+   with
+     Pre => Rank in 1 .. Max_Dims
+       and then Chunk_Count in 1 .. Max_Write_Chunks
+       and then Chunk_Bytes in 1 .. Max_Read_Chunk
+       and then Elem_Size in 1 | 2 | 4 | 8
+       and then Last <= Buf'Last
+       and then (Buf'First = 1 or else Last >= Buf'First - 1)
+       and then Buf'Last <= Buffer_Index'Last - 16_384;
+
    --  Encoded size of one attribute message: 8-byte message header
    --  plus the version-1 body (fixed fields, padded name, datatype,
    --  scalar dataspace, value) padded to 8.
@@ -399,8 +466,10 @@ package Hd5_Spot.Writer is
        and then (Buf'First = 1 or else Last >= Buf'First - 1)
        and then Buf'Last <= Buffer_Index'Last - 16_384;
 
-   --  Encode a version-1 dataset header (dataspace, datatype,
-   --  contiguous layout) plus N_Attrs attribute messages.
+   --  Encode a version-1 dataset header (dataspace, datatype, then a
+   --  contiguous v3 layout or, when Is_Chunked, a chunked v3 layout
+   --  naming the chunk B-tree and the per-dimension chunk sizes) plus
+   --  N_Attrs attribute messages.
    procedure Encode_Dataset_Header_Attrs
      (Buf       : in out Byte_Buffer;
       Last      : in out Natural;
@@ -411,6 +480,9 @@ package Hd5_Spot.Writer is
       D_Size    : Natural;
       Data_Addr : File_Offset;
       Data_Size : Unsigned_64;
+      Is_Chunked  : Boolean;
+      Chunk_Dims  : Dim_Array;
+      Chunk_Btree : File_Offset;
       N_Attrs   : Natural;
       Attrs     : Attr_In_Array;
       Idx       : Attr_Index_Array;

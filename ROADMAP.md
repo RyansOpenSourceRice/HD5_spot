@@ -4,7 +4,7 @@ Silver is the starting point, not the end state. Tests ship from day one.
 Each entry below moves the contract in `SPECIFICATION.md` and records the
 delta in `CHANGELOG.md` in the same change.
 
-## Works today (v0.8.0)
+## Works today (v0.9.0)
 
 - Superblock parse: versions 0/2/3, sizes of offsets/lengths 2/4/8.
   Superblock v2 write with Jenkins checksum.
@@ -29,13 +29,19 @@ delta in `CHANGELOG.md` in the same change.
   messages inline in root, group, or dataset headers; little-endian
   integer/float values. Verified through our reader, h5dump and
   h5py, with Ada/C producers byte-identical.
+- Chunked writes (v0.9.0): one chunk B-tree leaf per dataset, exact
+  division, at most 64 chunks, 1 MiB per chunk. v3 chunked layout
+  plus row-major keys; the caller's row-major value is scattered
+  into equal-sized payloads. Mixed contiguous/chunked files verified
+  through our reader, h5dump, h5ls and h5py, with Ada/C producers
+  byte-identical.
 - Streaming element reads, `read_dataset` and `read_attr` to stdout,
   `write_dataset` to new files.
 - C API: `hd5_open`, `hd5_close`, `hd5_read_at`, `hd5_superblock`,
   `hd5_last_error`, `hd5_list_names`, `hd5_list_attrs`,
   `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`,
   `hd5_write_multi_file` (+ `include/hd5_spot.h`).
-- AUnit suites (56 routines) via `alr test`; E2E oracle
+- AUnit suites (59 routines) via `alr test`; E2E oracle
   (`tests/e2e_oracle.sh`) green against `h5import` + `h5py` fixtures
   plus our own written files, h5import chunked fixtures, and h5py
   single/multi rank-1/rank-2 chunked fixtures plus shuffle,
@@ -48,11 +54,24 @@ delta in `CHANGELOG.md` in the same change.
 
 ## Does NOT work yet
 
-Chunked writes, compact datasets, object header v2, big-endian data,
+Compact datasets, object header v2, big-endian data,
 variable-length/compound/enum datatypes, dense attribute storage,
 attributes on existing files, and symbolic links. Reads of
 unsupported structures return `Unsupported`, never a misread; the
 writer refuses them before emitting a byte.
+
+### Chunked write gaps (v0.9.0 -> next chunk milestone)
+
+- **Filtered chunk writes.** Shuffle/deflate are read-side only;
+  the filter pipeline message and compressed stored sizes need an
+  encoder (the C zlib shim already exists for reads).
+- **Partial-edge chunks.** Chunk dims must divide their dataset
+  dims exactly, matching the reader; HDF5 allows chunks larger than
+  the remaining edge.
+- **Multi-leaf and deeper chunk B-trees.** One leaf holds 64 chunks;
+  larger grids need tree growth and descent on read.
+- **Streaming values above 1 MiB.** Chunked writes keep the v0.5.0
+  per-value cap; true streaming chunk emission is later work.
 
 ### Attribute write gaps (v0.8.0 -> next attribute milestone)
 
@@ -68,7 +87,7 @@ writer refuses them before emitting a byte.
 - **Shared datatype/dataspace references** inside attribute
   messages.
 
-## Phases (v0.8.0 complete)
+## Phases (v0.9.0 complete)
 
 - v0.5.0: write path (v2 superblock + one contiguous dataset per
   file), layout planner, three structural lessons (K-sized nodes,
@@ -88,9 +107,9 @@ writer refuses them before emitting a byte.
   integer/float `0x000C` messages mirroring the v0.4.0 read subset,
   inline headers up to 4 KiB; append and dense storage tracked
   above).
-- v0.9.0: chunked writes (chunked layout and chunk indexing on write,
-  verified against the v0.6.0 read path; single-shot first, streaming
-  later).
+- v0.9.0: chunked writes (chunked layout and chunk indexing on
+  write, unfiltered and exact-division, verified against the v0.6.0
+  read path; single-shot, streaming later).
 - v0.10.0+: remaining HD5 read coverage — compact datasets, dense
   and fractal-heap attribute storage, object header v2 — each promoted
   from `Unsupported` to supported with oracle fixtures in its own

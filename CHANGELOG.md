@@ -5,6 +5,45 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-09
+
+### Added
+
+- Chunked writes: `Dataset_In`/`Dataset_Spec` carry `Chunk_Rank`
+  (0 = contiguous) and `Chunk_Dims`; `Writer` validates exact
+  division, sizes one chunk B-tree leaf per chunked dataset, and
+  emits the v3 chunked layout plus a row-major leaf node. New
+  `Chunk_Btree_Size` and `Encode_Chunk_Btree` mirror libhdf5's
+  default 2K slot node (K=32, 2,096..5,736 bytes by rank), with the
+  trailing right key at the grid's right edge.
+- `Groups.Write_Chunked_Value` scatters the caller's logical
+  row-major buffer into equal-sized chunk payloads, the inverse of
+  the reader's row-wise gather. Contiguous and chunked datasets can
+  share one file.
+- C API: `struct hd5_dataset_spec` gains `chunk_rank` and
+  `chunk_dims[8]`; `hd5_write_multi_file` and
+  `hd5_write_multi_file_attrs` accept chunked datasets with no new
+  functions or error codes. Callers must zero-initialise the struct
+  (zero means contiguous).
+- Example `write_chunked` (contiguous rank-2, chunked rank-2, chunked
+  rank-1) and C test `e2e_c_write_chunked`; Ada/C output is
+  byte-identical.
+- Tests: AUnit writer suite grows to 19 routines (59 total: chunk
+  plan, refusals, and a chunk B-tree read-back); E2E oracle 50 checks
+  (mixed file through our reader, h5dump, h5ls, h5py); differential
+  compat 48 checks (Ada/C/h5py chunk producers crossed with our and
+  h5py readers).
+- Metadata budget raised to 64 KiB (chunk B-tree leaves dominate);
+  caps: 64 chunks, 1 MiB per chunk, exact division only.
+- Proof: flow 314 checks, Silver 2,162 checks, zero unproved, peak
+  engine RSS 2.9 GiB under the 6 GiB cap.
+
+### Out of scope (tracked in ROADMAP.md)
+
+- Filtered chunked writes (shuffle/deflate remain read-side only),
+  partial-edge chunks, multi-leaf and deeper chunk B-trees, more
+  than 64 chunks, chunked streaming above the 1 MiB value cap.
+
 ## [0.8.0] - 2026-12-09
 
 ### Added
