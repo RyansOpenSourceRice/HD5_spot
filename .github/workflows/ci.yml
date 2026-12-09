@@ -104,6 +104,9 @@ jobs:
 
       - name: Differential compat vs reference HDF5 stack
         run: |
+          #  alr -n first: a bare "alr exec" would stop at the
+          #  interactive toolchain download prompt (non-tty runner).
+          alr -n build
           sudo apt-get update -y -q
           sudo apt-get install -y -q hdf5-tools python3-pip zlib1g-dev
           pip3 install --break-system-packages -q "h5py==3.16.0"
