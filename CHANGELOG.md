@@ -29,6 +29,31 @@ Format follows Keep a Changelog; versioning follows SemVer.
 - AUnit `Writer` suite (13 routines, 53 total); E2E multi-file
   round trips plus h5ls/h5py cross-reads (37/37).
 
+### Fixed
+
+- Proof no longer exhausts memory or stalls. Three causes compounded
+  and are all addressed. (1) Static 8-iteration loops in the
+  multi-file planner were unrolled into 16-way path splits, so one
+  index check became sixteen prover goals; the gate now runs
+  `--no-loop-unrolling` and loops that need facts carry explicit
+  invariants. (2) The planner was one ~700-line procedure generating
+  a 12 MiB Why3 formula; it is now split into phases over a
+  `Multi_Plan_State` record whose counts are bounded subtypes.
+  (3) Writing `Layout.Groups (G).Links (C)` component by component
+  expanded nested 8 x 8 x 256-byte maps to 33 MiB; building a local
+  row and storing it once drops that to 2.9 MiB. The original crash
+  was gnat2why's `Fatal error: out of memory`, reported by
+  GNATprove as the misleading `unexpected character 'F'`.
+- Proof budget is explicit (`--steps=20000`, `--ce-steps=1000`,
+  `--timeout=10`, `--memlimit=2000`); `scripts/prove.sh` runs flow
+  and Silver under a hard address-space cap with RSS sampling and
+  resumable sessions, and CI gates on it.
+- Flow analysis: multi-file planner tables are fully initialized
+  before use, clearing 199 unproved initialization checks.
+- `Buffer_Index` starts at 1, so the heap name copy converts
+  `Pos + (B - 1)` once in `Natural` instead of converting `B - 1`
+  first (which raised `Constraint_Error` on the first byte).
+
 ## [0.6.2] - 2026-12-09
 
 ### Added

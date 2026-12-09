@@ -17,7 +17,7 @@ with Hd5_Spot.Groups;
 procedure Write_Multi is
    Error : Error_Kind;
    Groups : Hd5_Spot.Groups.Group_Name_Array;
-   Datas  : Hd5_Spot.Groups.Dataset_Spec_Array;
+   Data  : Hd5_Spot.Groups.Dataset_Spec_Array;
    D1 : Byte_Buffer (1 .. 96) := [others => 0];
    D2 : Byte_Buffer (1 .. 96) := [others => 0];
    D3 : Byte_Buffer (1 .. 64) := [others => 0];
@@ -74,25 +74,25 @@ begin
          end loop;
       end;
    end loop;
-   for D in Datas'Range loop
-      Datas (D) :=
+   for D in Data'Range loop
+      Data (D) :=
         (Path_Len => 0, Path => [others => ' '], Rank => 0,
          Dims => [others => 0], D_Class => 0, D_Flags => 0,
          D_Size => 0, Data_Addr => System.Null_Address, Data_Len => 0);
    end loop;
-   Datas (1) :=
+   Data (1) :=
      (Path_Len => 8, Path => ['d', 's', 'e', 't', '_', 'i', '3', '2',
        others => ' '],
       Rank => 2, Dims => [4, 6, others => 0],
       D_Class => Class_Fixed_Point, D_Flags => 16#08#, D_Size => 4,
       Data_Addr => D1'Address, Data_Len => 96);
-   Datas (2) :=
+   Data (2) :=
      (Path_Len => 9, Path => ['g', 'r', 'p', '/', 'g', 'd', 'a', 't',
        'a', others => ' '],
       Rank => 2, Dims => [4, 6, others => 0],
       D_Class => Class_Fixed_Point, D_Flags => 16#08#, D_Size => 4,
       Data_Addr => D2'Address, Data_Len => 96);
-   Datas (3) :=
+   Data (3) :=
      (Path_Len => 13,
       Path => ['g', 'r', 'p', '/', 's', 'u', 'b', '/', 'f', 'd', 'a',
         't', 'a', others => ' '],
@@ -100,7 +100,7 @@ begin
       D_Class => Class_Floating, D_Flags => 16#20#, D_Size => 8,
       Data_Addr => D3'Address, Data_Len => 64);
    Hd5_Spot.Groups.Create_Multi_File
-     (Argument (1), 2, Groups, 3, Datas, Error);
+     (Argument (1), 2, Groups, 3, Data, Error);
    if Error /= None then
       Put_Line (Standard_Error, "write_multi failed: " & Error'Image);
       Set_Exit_Status (Failure);

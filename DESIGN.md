@@ -231,6 +231,68 @@ of corrupt files. Bounds (8 groups, 8 datasets, 256-byte paths,
 spec-unbounded structures for proof and streaming; over-cap
 shapes stay Unsupported.
 
+## Why the proof gate bounds unrolling and splits the planner
+
+The first v0.7.0 Silver run took the machine down: a single
+`gnatwhy3` engine reached ~15 GiB RSS with 1 GiB free, and the box
+swapped out. gnat2why aborts with `Fatal error: out of memory`,
+which GNATprove surfaces as `unexpected character 'F'` at `1:1`:
+the diagnostic is the first letter of "Fatal", mis-parsed as a
+source error. `--memlimit` does not help, because it caps provers,
+not the front end that builds the formula.
+
+Three causes compounded, and all three are now fixed.
+
+**Static-bound loops were unrolled.** GNATprove unrolls loops with
+static bounds. Every `for G in 1 .. Max_Write_Groups` in the
+planner (8) and every 256-byte path scan produced a 16-way path
+split: one source-level index check became sixteen prover goals.
+Profiling a single subprogram showed each check split into 16 VCs
+at ~6,000 steps, and the planner took ~14 minutes for that
+subprogram alone. Proof switches now include
+`--no-loop-unrolling`, and loops whose checks need facts carry
+explicit `Loop_Invariant`s (`Valid_Path_Bytes`, `Split_Parent`,
+`Copy_Name`, the heap size scans, the chunk-node cursor).
+
+**The planner was one ~700-line procedure.** Even without the
+splits it generated a 12 MiB formula. It is now a sequence of
+phases (`Validate_Multi_Inputs`, `Build_Multi_Tables`,
+`Sort_Multi_Tables`, `Build_Multi_Children`,
+`Size_Multi_Objects`, `Assign_Multi_Addresses`,
+`Fill_Multi_Links`) over a `Multi_Plan_State` record whose group,
+dataset, and link counts are bounded subtypes. Later phases get
+their index bounds from the type instead of re-proving the
+builder, the same reason `Finish_Locate` is separate in the
+reader.
+
+**Nested record/array writes exploded Why3 terms.** Assigning
+`Layout.Groups (G).Links (C).Name` component by component made
+every write update a nested 8 x 8 x 256-byte map; `Fill_Multi_Links`
+alone reached 33 MiB. Building a local `Child_Array` (or per-group
+child rows in `Build_Multi_Children`) and storing it with one
+assignment dropped those formulas to 2.9 MiB and 5.2 MiB.
+Doing the arithmetic in `Natural` before converting once also
+matters: `Buffer_Index` starts at 1, so converting `B - 1` before
+adding `Pos` raises `Constraint_Error` on the first byte.
+
+Proof remains bounded: `--steps=20000`, `--ce-steps=1000`,
+`--timeout=10`, `--memlimit=2000`. A check that exceeds the budget
+reports unproved and fails the gate instead of exhausting memory.
+Belt-and-braces, `scripts/prove.sh` runs flow and Silver under a
+hard `ulimit -v` (6 GiB by default), samples engine RSS into
+`proof/logs/`, and leaves Why3 sessions in place so an interrupted
+run resumes rather than restarting cold.
+
+One trap worth recording: switches passed on the `gnatprove`
+command line replace the project's `Proof_Switches` rather than
+adding to them. An early retry therefore ran without the bounded
+set even though the project file had it. CI and `scripts/prove.sh`
+now pass the full set explicitly, so the effective configuration
+does not depend on which entry point is used.
+
+Result on a cold run: flow 266 checks proved, Silver 1,489 checks
+proved, zero unproved, peak engine RSS 987 MiB.
+
 ## Why compat is differential against h5py and hdf5-tools
 
 The file format is the contract: `tests/compat.sh` writes one

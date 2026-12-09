@@ -32,3 +32,6 @@ test_stream_tmp.bin
 # Demo / oracle outputs
 *.h5
 results.sarif
+
+# Proof logs and memory samples
+/proof/logs/

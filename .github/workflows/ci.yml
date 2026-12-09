@@ -72,7 +72,10 @@ jobs:
           alr exec -- ./tests/e2e_oracle.sh
 
       - name: GNATprove Silver
-        run: alr exec -- gnatprove -P hd5_spot.gpr --mode=silver --level=2 --checks-as-errors=on
+        #  scripts/prove.sh carries the bounded switches and the hard
+        #  address-space cap; a bare gnatprove on the writer once
+        #  exhausted the machine during formula generation.
+        run: sh scripts/prove.sh
 
       - name: Upload test binaries
         if: always()

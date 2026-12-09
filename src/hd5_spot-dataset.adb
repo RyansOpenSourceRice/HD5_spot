@@ -438,6 +438,9 @@ package body Hd5_Spot.Dataset is
       begin
          for I in 0 .. 8 loop
             exit when I > Rank;
+            --  Node_Pos + 8_191 <= Buf'Last (Pre), so every key
+            --  offset read stays inside the node buffer.
+            pragma Loop_Invariant (Q = Node_Pos + 32 + 8 * I);
             Off := Get_U64_LE (Buf, Q);
             if Off /= 0 then
                return;
@@ -637,6 +640,9 @@ package body Hd5_Spot.Dataset is
                Off : constant Unsigned_64 := Get_U64_LE (Buf, Q);
             begin
                if D < View.Rank then
+                  if View.Chunk_Dims (D + 1) = 0 then
+                     return;
+                  end if;
                   if Off >= View.Dims (D + 1)
                     or else Off mod View.Chunk_Dims (D + 1) /= 0
                   then

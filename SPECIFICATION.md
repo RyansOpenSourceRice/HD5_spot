@@ -206,11 +206,23 @@ Multi-dataset nested-group write subset with filtered chunked reads. Root packag
     documented in `DESIGN.md`.
 18. Silver (absence of run-time errors) is the starting point, proven
     with `gnatprove --mode=silver --level=2 --checks-as-errors=on`.
-    Higher assurance levels are future milestones, not present claims.
+    Proof is bounded (`--steps=20000`, `--ce-steps=1000`,
+    `--timeout=10`, `--memlimit=2000`) and disables loop unrolling
+    (`--no-loop-unrolling`). Static 8-iteration loops were unrolled
+    into 16-way path splits that made the multi-file planner cost
+    minutes per check, and a monolithic planner plus nested
+    record/array writes once expanded one formula to 58 MiB and
+    exhausted memory during generation; the planner is now split
+    into phases and writes rows, not components.
+    `scripts/prove.sh` additionally runs both analyses under a hard
+    address-space cap. A check beyond the budget is unproved, never
+    a silently different result. Higher assurance levels are future
+    milestones, not present claims.
 
 ## 4. Verification
 
-`alr build`, AUnit suites via `alr test` (Superblock + Streaming +
+`alr build`, `scripts/prove.sh` (flow + Silver under a hard memory
+cap, logs in `proof/logs/`), AUnit suites via `alr test` (Superblock + Streaming +
 Symbol + Attributes + Writer + Chunked: 53 routines on synthetic structures
 plus a temp-file round trip), `gnatprove --mode=silver --level=2`
 with zero unproved checks, and the E2E oracle
