@@ -5,6 +5,55 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-09
+
+### Added
+
+- Filtered chunk writes: `Dataset_In`/`Dataset_Spec` carry
+  `Chunk_Filter` (none, shuffle, deflate, shuffle+deflate) and
+  `Chunk_Level` (0..9). `Writer.Encode_Filter_Pipeline` emits the
+  measured libhdf5 form: message `0x000B` version 1, flags 1,
+  standard NUL names, shuffle before deflate, element size and level
+  as client values.
+- `Groups.Chunk_Value` gathers each chunk, applies the pipeline, and
+  writes it at the planned address; filtered writes measure stored
+  sizes first because B-tree keys carry them. `Plan_Multi_File` takes
+  a `Chunk_Store_Array` and computes payload addresses as prefix sums
+  of stored sizes.
+- Deflate output that exceeds the logical chunk (incompressible
+  data) is written as-is with mask zero, matching libhdf5.
+- C API: `struct hd5_dataset_spec` gains `chunk_filter` and
+  `chunk_level` (appended; zero means no filter) plus the
+  `HD5_FILTER_*` constants. No new functions or error codes;
+  callers still zero-initialise the struct.
+- Example `write_filtered` (contiguous + shuffle + deflate +
+  shuffle+deflate + an incompressible deflate dataset) and C twin
+  `e2e_c_write_filtered`; Ada/C output is byte-identical.
+- Tests: AUnit writer suite grows to 22 routines (62 total: filter
+  plan, refusals, and a filtered read-back through the chunk map);
+  E2E oracle 62 checks (including a 1 MiB incompressible gzip
+  fixture); differential compat 68 checks (Ada/C/h5py filter
+  producers crossed with our and h5py readers).
+
+### Changed
+
+- `Max_Stored_Chunk = Max_Read_Chunk + 4096`: filtered stored sizes
+  may exceed the logical 1 MiB by `compressBound` overhead. The
+  chunk map and decompressor accept that headroom; the logical chunk
+  cap stays 1 MiB.
+- `Resolve_Chunk_List` accepts a rank-1 single-entry B-tree node
+  (60 bytes), which the previous 64-byte minimum rejected.
+- Proof: flow 323 checks, Silver 2,270 checks, zero unproved, peak
+  engine RSS 2.8 GiB under the 6 GiB cap.
+
+### Out of scope (tracked in ROADMAP.md)
+
+- Partial-edge chunks, multi-leaf and deeper chunk B-trees, more
+  than 64 chunks, filter pipeline versions other than 1, and
+  user-defined filters.
+- Object header v2, compact datasets, and dense/fractal-heap
+  attributes move to the v0.11.0+ read-coverage milestones.
+
 ## [0.9.0] - 2026-12-09
 
 ### Added

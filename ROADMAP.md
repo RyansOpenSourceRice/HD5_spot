@@ -4,7 +4,7 @@ Silver is the starting point, not the end state. Tests ship from day one.
 Each entry below moves the contract in `SPECIFICATION.md` and records the
 delta in `CHANGELOG.md` in the same change.
 
-## Works today (v0.9.0)
+## Works today (v0.10.0)
 
 - Superblock parse: versions 0/2/3, sizes of offsets/lengths 2/4/8.
   Superblock v2 write with Jenkins checksum.
@@ -35,13 +35,19 @@ delta in `CHANGELOG.md` in the same change.
   into equal-sized payloads. Mixed contiguous/chunked files verified
   through our reader, h5dump, h5ls and h5py, with Ada/C producers
   byte-identical.
+- Filtered chunk writes (v0.10.0): version-1 pipeline messages with
+  shuffle, deflate, or shuffle+deflate; per-chunk stored sizes drive
+  the B-tree keys and payload addresses, so deflate may expand a
+  chunk while the mask stays zero. Verified through our reader,
+  h5dump, h5ls and h5py, with Ada/C producers byte-identical and a
+  1 MiB incompressible fixture crossing the stored-size cap.
 - Streaming element reads, `read_dataset` and `read_attr` to stdout,
   `write_dataset` to new files.
 - C API: `hd5_open`, `hd5_close`, `hd5_read_at`, `hd5_superblock`,
   `hd5_last_error`, `hd5_list_names`, `hd5_list_attrs`,
   `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`,
   `hd5_write_multi_file` (+ `include/hd5_spot.h`).
-- AUnit suites (59 routines) via `alr test`; E2E oracle
+- AUnit suites (62 routines) via `alr test`; E2E oracle
   (`tests/e2e_oracle.sh`) green against `h5import` + `h5py` fixtures
   plus our own written files, h5import chunked fixtures, and h5py
   single/multi rank-1/rank-2 chunked fixtures plus shuffle,
@@ -60,11 +66,8 @@ attributes on existing files, and symbolic links. Reads of
 unsupported structures return `Unsupported`, never a misread; the
 writer refuses them before emitting a byte.
 
-### Chunked write gaps (v0.9.0 -> next chunk milestone)
+### Chunked write gaps (v0.10.0 -> next chunk milestone)
 
-- **Filtered chunk writes.** Shuffle/deflate are read-side only;
-  the filter pipeline message and compressed stored sizes need an
-  encoder (the C zlib shim already exists for reads).
 - **Partial-edge chunks.** Chunk dims must divide their dataset
   dims exactly, matching the reader; HDF5 allows chunks larger than
   the remaining edge.
@@ -87,7 +90,25 @@ writer refuses them before emitting a byte.
 - **Shared datatype/dataspace references** inside attribute
   messages.
 
-## Phases (v0.9.0 complete)
+### Read coverage still to come (v0.11.0+)
+
+Each of these is one milestone, promoted from `Unsupported` only
+with its own oracle fixtures:
+
+- **Object header v2** (`OHDR`/`OCHK`): flag-dependent optional
+  fields, 4-byte message headers, chunk checksums, and new-style
+  group links (link-info + link messages) instead of symbol tables.
+  Fixtures: `h5py(libver='latest')` and `h5repack`. Largest single
+  read gap for modern files.
+- **Compact datasets**: layout v3 class 0, inline size + data at
+  `body+4`, a compact message/inline cap (currently the 120-byte
+  dataset message ceiling), and a `Dataset_View` inline cursor.
+  Fixtures: h5py low-level `dcpl.set_layout(h5py.h5d.COMPACT)`.
+- **Dense/fractal-heap attributes**: attribute-info message,
+  fractal-heap direct/indirect blocks, and B-tree v2. Fixtures:
+  h5py objects with more than 8 attributes (writes dense storage).
+
+## Phases (v0.10.0 complete)
 
 - v0.5.0: write path (v2 superblock + one contiguous dataset per
   file), layout planner, three structural lessons (K-sized nodes,
@@ -110,10 +131,13 @@ writer refuses them before emitting a byte.
 - v0.9.0: chunked writes (chunked layout and chunk indexing on
   write, unfiltered and exact-division, verified against the v0.6.0
   read path; single-shot, streaming later).
-- v0.10.0+: remaining HD5 read coverage — compact datasets, dense
-  and fractal-heap attribute storage, object header v2 — each promoted
-  from `Unsupported` to supported with oracle fixtures in its own
-  milestone.
+- v0.10.0: filtered chunk writes (shuffle/deflate, version-1
+  pipeline message, stored-size-driven B-tree keys, two-pass
+  compression; single-shot, >1 MiB streaming later).
+- v0.11.0+: remaining HD5 read coverage — object header v2 with
+  new-style group links, compact datasets, dense and fractal-heap
+  attribute storage — each promoted from `Unsupported` to supported
+  with oracle fixtures in its own milestone.
 - v1.0.0: stabilized C ABI, proof level above Silver on the parsing core,
   500 TiB streaming soak tests.
 

@@ -128,6 +128,8 @@ package Hd5_Spot.C_API is
       Len         : unsigned_long_long;
       Chunk_Rank  : int;
       Chunk_Dims  : C_Dims_Array;
+      Chunk_Filter : int;
+      Chunk_Level  : int;
    end record;
    pragma Convention (C, C_Dataset_In);
 

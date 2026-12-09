@@ -66,6 +66,13 @@ package Hd5_Spot is
    --  Streaming chunk cap for dataset element reads.
    Max_Read_Chunk : constant Natural := 16#100000#;
 
+   --  Stored-size cap for one filtered chunk (v0.10.0). Deflate can
+   --  expand incompressible data: zlib's compressBound(1 MiB) is at
+   --  most Max_Read_Chunk + 1,061 bytes on every supported zlib
+   --  (newer versions: +333), so +4 KiB covers the worst case and
+   --  keeps decompression buffers fixed.
+   Max_Stored_Chunk : constant Natural := Max_Read_Chunk + 4_096;
+
    --  Open-file table size for the C API / stream backend.
    Max_Open_Files : constant Positive := 16;
 

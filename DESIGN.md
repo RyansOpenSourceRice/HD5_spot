@@ -1,4 +1,4 @@
-# DESIGN — hd5_spot v0.9.0
+# DESIGN — hd5_spot v0.10.0
 
 Audience: the next maintainer re-deriving the architecture. `SPECIFICATION.md`
 is the contract; this file is the reasoning. `ROADMAP.md` is the direction.
@@ -334,6 +334,52 @@ locally. A cold gate after v0.9.0: flow 314 checks, Silver 2,162
 checks, zero unproved, peak engine RSS 2.9 GiB (hard cap 6 GiB). The
 peak grew because chunk encoders add per-entry VCs; it stays bounded
 by the same `ulimit -v` that protects the machine.
+
+## Why filtered chunk writes reuse the reader's measured form (v0.10.0)
+
+The filter pipeline is a separate dataset-creation property, so
+v0.10.0 extends `Dataset_In`/`struct hd5_dataset_spec` with
+`chunk_filter`/`chunk_level` rather than adding a create call. The
+on-disk shape was decoded from an h5py `shuffle+gzip` fixture, not
+guessed: message `0x000B` **version 1**, `ver, nfilters, 6 reserved`
+then per filter `id, name_len=8, flags=1, nvalues=1`, the standard
+NUL name padded to 8, and one 4-byte client value padded to 8 (element
+size for shuffle, level for deflate). One filter makes a 32-byte body
+(40 with the message header), shuffle+deflate 56 (64). Order is
+shuffle then deflate; readers reverse it.
+
+Two facts set the rest of the design. First, the chunk B-tree key's
+size field is the **stored** size, and libhdf5 keeps the mask at zero
+even when deflate expands incompressible data (measured: 267 stored
+for a 256-byte random chunk). Second, payloads are back-to-back by
+those stored sizes with no alignment. The writer therefore cannot
+derive addresses from the logical chunk size; it needs every chunk's
+stored size before the metadata image is written. `Groups.Chunk_Value`
+gathers each chunk from the caller's row-major buffer once to measure
+(`To_File = False`) and again to write, applying the same
+deterministic zlib calls. `Plan_Multi_File` takes a
+`Chunk_Store_Array`, sorts it alongside the dataset rows, and computes
+payload addresses as prefix sums; the B-tree encoder just writes the
+precomputed stored size and address. Three bounded ~1 MiB buffers
+(logical, shuffled, stored) replace any staging of whole datasets.
+
+The read side needed one honest widening: a filtered chunk's stored
+size may exceed the logical 1 MiB by `compressBound` overhead, so
+`Max_Stored_Chunk = Max_Read_Chunk + 4_096` (newer zlib: +333;
+older: at most +1,061). The chunk map's overlap check already handled
+varying filtered sizes. The 1 MiB incompressible gzip fixture also
+exposed a pre-existing reader bug: a rank-1 single-entry B-tree node
+is 60 bytes, and `Resolve_Chunk_List` rejected anything under the
+64-byte probe length. The guard now only rejects nodes larger than
+the read buffer; the 64-byte probe covers the small node.
+
+The C ABI grew again at the end (`chunk_filter`, `chunk_level`; zero
+means no filter), so the zero-initialisation rule from v0.9.0 still
+holds and an invalid filter/level is refused. A cold gate after
+v0.10.0: flow 323 checks, Silver 2,270 checks, zero unproved, peak
+engine RSS 2.3 GiB (hard cap 6 GiB). The new planner arrays are
+fixed-shape (8 datasets x 64 chunks), so the proof grew only by the
+filter and prefix-sum obligations.
 
 ## Why the proof gate bounds unrolling and splits the planner
 

@@ -15,12 +15,14 @@ is SPARK Silver plus tests — not the end state.
 > old-style groups) through a streaming API, writes nested
 > multi-dataset files (8 groups / 8 datasets / 64 KiB metadata caps)
 > of contiguous or single-leaf chunked little-endian integer/float
-> datasets (64 chunks, 1 MiB per chunk) with creation-time scalar
+> datasets (64 chunks, 1 MiB per chunk), unfiltered or with shuffle,
+> deflate, or shuffle+deflate filters, with creation-time scalar
 > attributes (8 per object, 64 bytes each), and reads
 > chunked datasets (single leaf B-tree, exact division, 64-chunk cap)
-> with shuffle/deflate filters via the C zlib shim (1 MiB chunk cap).
-> Other filters, compressed,
-> compact, array/string attributes, dense attribute storage,
+> with the same shuffle/deflate filters via the C zlib shim
+> (1 MiB logical chunk, `compressBound` stored headroom).
+> Other filters, object header v2, compact datasets,
+> array/string attributes, dense attribute storage,
 > empty groups, and over-cap files are reported as `Unsupported`,
 > never misread.
 > See `ROADMAP.md` for what works, what does not, and what is planned.
@@ -51,7 +53,7 @@ include/    public C header (hd5_spot.h)
 tests/      AUnit suites + runner (tests.gpr),
             E2E oracle (e2e_oracle.sh), differential compat (compat.sh),
             C smoke/write (c_smoke.gpr)
-examples/   open_info / read_chunk / stream_sum / list_group / read_dataset / list_attrs / read_attr / write_dataset / write_multi / write_attrs / write_chunked
+examples/   open_info / read_chunk / stream_sum / list_group / read_dataset / list_attrs / read_attr / write_dataset / write_multi / write_attrs / write_chunked / write_filtered
 ```
 
 ## Build / test / prove

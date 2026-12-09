@@ -2,12 +2,13 @@
 # Copyright 2026 Ryan
 # SPDX-License-Identifier: Apache-2.0
 #
-# Differential compat oracle (v0.7.0): compare HD5_spot against the
-# reference HDF5 stack (h5py/libhdf5 + hdf5-tools) on identical
-# multi-dataset nested-group trees. Producers: Ada write_multi, C
-# hd5_write_multi_file, h5py (libver='earliest'). Consumers: our
-# read_dataset/list_group, h5dump/h5ls, h5py. Every dataset must be
-# byte-identical across all three producers and all three readers.
+# Differential compat oracle: compare HD5_spot against the reference
+# HDF5 stack (h5py/libhdf5 + hdf5-tools) on identical multi-dataset
+# nested-group trees. Producers: Ada/C/h5py for contiguous, chunked,
+# attribute, and filtered-chunk files (h5py uses libver='earliest').
+# Consumers: our read_dataset/list_group, h5dump/h5ls, h5py. Values
+# must be identical across every producer and every reader; Ada/C
+# files must also be byte-identical.
 # Needs: h5dump h5ls alr gprbuild gcc-able toolchain, python3+h5py.
 # Skips gracefully (exit 0) when the HDF5 tools are absent.
 
@@ -247,6 +248,74 @@ if h5dump -pH "$TMP/ck_ada.h5" | grep -q "CHUNKED ( 4, 4 )" &&
   ok "h5dump reads our chunk layouts"
 else
   no "h5dump reads our chunk layouts"
+fi
+
+# ---- 6. filtered chunk writes: Ada/C/h5py producers, two readers ---
+"$BIN/write_filtered" "$TMP/fl_ada.h5" || { echo "FAIL ada filter producer"; exit 1; }
+"$BIN/e2e_c_write_filtered" "$TMP/fl_c.h5" || { echo "FAIL c filter producer"; exit 1; }
+if cmp -s "$TMP/fl_ada.h5" "$TMP/fl_c.h5"; then
+  ok "ada/c filter producers identical"
+else
+  no "ada/c filter producers identical"
+fi
+cat > "$TMP/mkfl.py" <<PY
+import h5py
+import numpy as np
+x = 1
+noisy = []
+for _ in range(64):
+    x = (x * 1664525 + 1013904223) & 0xFFFFFFFF
+    noisy.append(x if x < 2**31 else x - 2**32)
+with h5py.File("$TMP/fl_ref.h5", 'w', libver='earliest') as f:
+    f.create_dataset('dset_i32', (4, 6), dtype='<i4',
+                     data=np.arange(1, 25, dtype='<i4').reshape(4, 6))
+    g = f.create_group('grp')
+    g.create_dataset('shuf', (8, 8), dtype='<i4',
+                     data=np.arange(1, 65, dtype='<i4').reshape(8, 8),
+                     chunks=(4, 4), shuffle=True)
+    g.create_dataset('defl', (8, 8), dtype='<i4',
+                     data=np.arange(1, 65, dtype='<i4').reshape(8, 8),
+                     chunks=(4, 4), compression='gzip', compression_opts=4)
+    g.create_dataset('sd1', (12,), dtype='<i4',
+                     data=np.arange(100, 112, dtype='<i4'), chunks=(3,),
+                     shuffle=True, compression='gzip', compression_opts=4)
+    g.create_dataset('noisy', (8, 8), dtype='<i4',
+                     data=np.array(noisy, dtype='<i4').reshape(8, 8),
+                     chunks=(4, 4), compression='gzip', compression_opts=4)
+PY
+python3 "$TMP/mkfl.py" || { echo "FAIL h5py filter producer"; exit 1; }
+
+for P in fl_ada fl_c fl_ref; do
+  if h5ls -r "$TMP/$P.h5" | grep -q "/grp/shuf" &&
+     h5ls -r "$TMP/$P.h5" | grep -q "/grp/defl" &&
+     h5ls -r "$TMP/$P.h5" | grep -q "/grp/sd1" &&
+     h5ls -r "$TMP/$P.h5" | grep -q "/grp/noisy"; then
+    ok "filter tree lists on $P"
+  else
+    no "filter tree lists on $P"
+  fi
+  for D in /dset_i32 /grp/shuf /grp/defl /grp/sd1 /grp/noisy; do
+    "$BIN/read_dataset" "$TMP/$P.h5" "$D" > "$TMP/got_fl.bin" 2>/dev/null || {
+      no "our filter read $D on $P runs"
+      continue
+    }
+    python3 -c "import h5py,sys; f=h5py.File('$TMP/$P.h5','r'); sys.stdout.buffer.write(f['$D'][...].tobytes())" > "$TMP/want_fl.bin" 2>/dev/null || {
+      no "h5py filter read $D on $P runs"
+      continue
+    }
+    if cmp -s "$TMP/got_fl.bin" "$TMP/want_fl.bin"; then
+      ok "our/h5py agree filter $D on $P"
+    else
+      no "our/h5py agree filter $D on $P"
+    fi
+  done
+done
+if h5dump -pH "$TMP/fl_ada.h5" | grep -q "COMPRESSION DEFLATE { LEVEL 4 }" &&
+   h5dump -pH "$TMP/fl_ada.h5" | grep -q "PREPROCESSING SHUFFLE" &&
+   h5dump -pH "$TMP/fl_ada.h5" | grep -q "CHUNKED ( 4, 4 )"; then
+  ok "h5dump reads our filter pipelines"
+else
+  no "h5dump reads our filter pipelines"
 fi
 
 echo "compat: $pass passed, $fail failed"

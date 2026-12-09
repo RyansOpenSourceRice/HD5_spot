@@ -15,7 +15,8 @@ project Examples is
                  "list_group.adb", "read_dataset.adb",
                  "list_attrs.adb", "read_attr.adb",
                  "write_dataset.adb", "write_multi.adb",
-                 "write_attrs.adb", "write_chunked.adb");
+                 "write_attrs.adb", "write_chunked.adb",
+                 "write_filtered.adb");
    for Create_Missing_Dirs use "True";
 
    package Compiler is

@@ -110,7 +110,11 @@ pref:M_V090 a pref:Milestone ;
     pref:status "complete" .
 
 pref:M_V100 a pref:Milestone ;
-    rdfs:label "v0.10.0+ compact datasets, dense attributes, object header v2" ;
+    rdfs:label "v0.10.0 filtered chunk writes" ;
+    pref:status "complete" .
+
+pref:M_V110 a pref:Milestone ;
+    rdfs:label "v0.11.0+ object header v2, compact datasets, dense attributes" ;
     pref:status "not-started" .
 
 pref:D_StreamingFirst a pref:Decision ;

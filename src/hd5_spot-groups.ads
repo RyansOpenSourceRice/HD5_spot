@@ -154,6 +154,8 @@ package Hd5_Spot.Groups is
    --  the streamed value (each at most Max_Read_Chunk). Chunk_Rank
    --  is 0 for a contiguous dataset; otherwise it equals Rank and
    --  Chunk_Dims holds one dividing chunk size per dimension.
+   --  Chunk_Filter selects the pipeline (v0.10.0) and Chunk_Level
+   --  is the zlib level (0 .. 9, deflate only).
    type Dataset_Spec is record
       Path_Len  : Natural;
       Path      : String (1 .. 256);
@@ -166,6 +168,8 @@ package Hd5_Spot.Groups is
       Data_Len  : Unsigned_64;
       Chunk_Rank : Natural;
       Chunk_Dims : Dataset.Dim_Array;
+      Chunk_Filter : Hd5_Spot.Writer.Filter_Kind;
+      Chunk_Level  : Natural;
    end record;
 
    type Dataset_Spec_Array is

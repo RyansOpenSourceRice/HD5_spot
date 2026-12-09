@@ -16,6 +16,7 @@ with System;
 with Hd5_Spot; use Hd5_Spot;
 with Hd5_Spot.Dataset; use Hd5_Spot.Dataset;
 with Hd5_Spot.Groups;
+with Hd5_Spot.Writer;
 
 procedure Write_Attrs is
    Error : Error_Kind;
@@ -40,7 +41,9 @@ begin
         (Path_Len => 0, Path => [others => ' '], Rank => 0,
          Dims => [others => 0], D_Class => 0, D_Flags => 0,
          D_Size => 0, Data_Addr => System.Null_Address, Data_Len => 0,
-         Chunk_Rank => 0, Chunk_Dims => [others => 0]);
+         Chunk_Rank => 0, Chunk_Dims => [others => 0],
+         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Level => 0);
    end loop;
    for I in 1 .. 4 loop
       Values (Buffer_Index ((I - 1) * 4 + 1)) :=
@@ -52,7 +55,9 @@ begin
       Rank => 1, Dims => [4, others => 0],
       D_Class => Class_Fixed_Point, D_Flags => 16#08#, D_Size => 4,
       Data_Addr => Values'Address, Data_Len => 16,
-       Chunk_Rank => 0, Chunk_Dims => [others => 0]);
+       Chunk_Rank => 0, Chunk_Dims => [others => 0],
+         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Level => 0);
 
    --  Root attribute: int32 7.
    Attrs (1) :=

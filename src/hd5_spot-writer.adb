@@ -536,6 +536,72 @@ package body Hd5_Spot.Writer is
       Error := None;
    end Encode_Dataset_Header;
 
+   function Filter_Message_Size (F : Filter_Kind) return Natural is
+     (case F is
+         when Filter_None => 0,
+         when Filter_Shuffle | Filter_Deflate => 40,
+         when Filter_Shuffle_Deflate => 64);
+
+   --  One version-1 filter pipeline body: ver(1) count(1) reserved(6)
+   --  then id(2) name_len(2) flags(2) nvalues(2), the standard name
+   --  padded to 8, and one 4-byte client value padded to 8. Matches
+   --  the shape libhdf5 writes (and Dataset.Parse_Filter_Pipeline
+   --  accepts): flags 1, shuffle before deflate, element size for
+   --  shuffle, level for deflate.
+   procedure Encode_Filter_Pipeline
+     (Field : out Byte_Buffer;
+      Blen  : out Natural;
+      F     : Filter_Kind;
+      Elem  : Natural;
+      Level : Natural)
+   is
+      P : Natural := 9;
+      N : Natural := 0;
+   begin
+      for I in Field'Range loop
+         Field (I) := 0;
+      end loop;
+      Blen := 0;
+      if F = Filter_None then
+         return;
+      end if;
+      Field (1) := 1;
+      if F = Filter_Shuffle or else F = Filter_Shuffle_Deflate then
+         N := N + 1;
+         Put_U16_LE (Field, Buffer_Index (P), 2);
+         Put_U16_LE (Field, Buffer_Index (P + 2), 8);
+         Put_U16_LE (Field, Buffer_Index (P + 4), 1);
+         Put_U16_LE (Field, Buffer_Index (P + 6), 1);
+         Field (P + 8) := Unsigned_8 (Character'Pos ('s'));
+         Field (P + 9) := Unsigned_8 (Character'Pos ('h'));
+         Field (P + 10) := Unsigned_8 (Character'Pos ('u'));
+         Field (P + 11) := Unsigned_8 (Character'Pos ('f'));
+         Field (P + 12) := Unsigned_8 (Character'Pos ('f'));
+         Field (P + 13) := Unsigned_8 (Character'Pos ('l'));
+         Field (P + 14) := Unsigned_8 (Character'Pos ('e'));
+         Put_U32_LE (Field, Buffer_Index (P + 16), Unsigned_32 (Elem));
+         P := P + 24;
+      end if;
+      if F = Filter_Deflate or else F = Filter_Shuffle_Deflate then
+         N := N + 1;
+         Put_U16_LE (Field, Buffer_Index (P), 1);
+         Put_U16_LE (Field, Buffer_Index (P + 2), 8);
+         Put_U16_LE (Field, Buffer_Index (P + 4), 1);
+         Put_U16_LE (Field, Buffer_Index (P + 6), 1);
+         Field (P + 8) := Unsigned_8 (Character'Pos ('d'));
+         Field (P + 9) := Unsigned_8 (Character'Pos ('e'));
+         Field (P + 10) := Unsigned_8 (Character'Pos ('f'));
+         Field (P + 11) := Unsigned_8 (Character'Pos ('l'));
+         Field (P + 12) := Unsigned_8 (Character'Pos ('a'));
+         Field (P + 13) := Unsigned_8 (Character'Pos ('t'));
+         Field (P + 14) := Unsigned_8 (Character'Pos ('e'));
+         Put_U32_LE (Field, Buffer_Index (P + 16), Unsigned_32 (Level));
+         P := P + 24;
+      end if;
+      Field (2) := Unsigned_8 (N);
+      Blen := P - 1;
+   end Encode_Filter_Pipeline;
+
    function Chunk_Btree_Size (Rank : Natural) return Natural
    is
       Key : constant Natural := 8 + (Rank + 1) * 8;
@@ -552,9 +618,9 @@ package body Hd5_Spot.Writer is
       Dims        : Dim_Array;
       Chunk_Dims  : Dim_Array;
       Chunk_Count : Natural;
-      Chunk_Bytes : Natural;
+      Stored      : Chunk_Size_Array;
+      Addrs       : Chunk_Offset_Array;
       Elem_Size   : Natural;
-      Data_Addr   : File_Offset;
       Error       : out Error_Kind)
    is
       Node_Sz  : Natural;
@@ -572,9 +638,6 @@ package body Hd5_Spot.Writer is
          return;
       end if;
       if Chunk_Count not in 1 .. Max_Write_Chunks then
-         return;
-      end if;
-      if Chunk_Bytes not in 1 .. Max_Read_Chunk then
          return;
       end if;
       if Elem_Size not in 1 | 2 | 4 | 8 then
@@ -630,8 +693,16 @@ package body Hd5_Spot.Writer is
             Error := Bad_Layout;
             return;
          end if;
-         Put_U32_LE
-           (Buf, Buffer_Index (Start + Off), Unsigned_32 (Chunk_Bytes));
+         declare
+            S : constant Natural := Stored (E + 1);
+         begin
+            if S = 0 or else S > Max_Stored_Chunk then
+               Error := Bad_Layout;
+               return;
+            end if;
+            Put_U32_LE
+              (Buf, Buffer_Index (Start + Off), Unsigned_32 (S));
+         end;
          Put_U32_LE (Buf, Buffer_Index (Start + Off + 4), 0);
          for D in 1 .. Rank loop
             Put_U64_LE
@@ -640,16 +711,10 @@ package body Hd5_Spot.Writer is
          end loop;
          Put_U64_LE
            (Buf, Buffer_Index (Start + Off + 8 + Rank * 8), 0);
-         --  Unfiltered chunks store exactly Chunk_Bytes, so payloads
-         --  sit back-to-back from Data_Addr.
-         if Data_Addr > Unsigned_64'Last
-           - Unsigned_64 (E) * Unsigned_64 (Chunk_Bytes)
-         then
-            Error := Bad_Offset;
-            return;
-         end if;
-         Child :=
-           Data_Addr + Unsigned_64 (E) * Unsigned_64 (Chunk_Bytes);
+         --  Payload addresses are precomputed by the planner as
+         --  prefix sums of the stored sizes (they differ when
+         --  deflate compresses or expands a chunk).
+         Child := Addrs (E + 1);
          Put_U64_LE (Buf, Buffer_Index (Start + Off + Key_Sz), Child);
          --  Row-major odometer: advance the last dimension first.
          declare
@@ -917,6 +982,8 @@ package body Hd5_Spot.Writer is
       Is_Chunked  : Boolean;
       Chunk_Dims  : Dim_Array;
       Chunk_Btree : File_Offset;
+      Chunk_Filter : Filter_Kind;
+      Chunk_Level  : Natural;
       N_Attrs   : Natural;
       Attrs     : Attr_In_Array;
       Idx       : Attr_Index_Array;
@@ -971,13 +1038,21 @@ package body Hd5_Spot.Writer is
          Ts := 16;
       end if;
 
+      if Chunk_Filter /= Filter_None then
+         if not Is_Chunked or else Chunk_Level > 9 then
+            Error := Bad_Layout;
+            return;
+         end if;
+      end if;
+
       Ds := 8 + Rank * 8;
       --  Contiguous v3 stores 24 bytes; chunked v3 stores version,
       --  class, dimensionality, B-tree address, then one 4-byte
       --  chunk size per dimension plus the element size.
       Lens :=
         (if Is_Chunked then Pad8 (15 + 4 * Rank) else 24);
-      Base := 16 + (8 + Ds) + (8 + Ts) + (8 + Lens);
+      Base := 16 + (8 + Ds) + (8 + Ts) + (8 + Lens)
+        + Filter_Message_Size (Chunk_Filter);
       for C in 1 .. N_Attrs loop
          pragma Loop_Invariant (Attr_Total <= Max_Write_Header - 40);
          if Idx (C) not in 1 .. Max_Write_Attrs then
@@ -1012,7 +1087,9 @@ package body Hd5_Spot.Writer is
          end loop;
          Buf (Buffer_Index (Start)) := 1;
          Put_U16_LE
-           (Buf, Buffer_Index (Start + 2), Unsigned_16 (3 + N_Attrs));
+           (Buf, Buffer_Index (Start + 2),
+            Unsigned_16 (3 + N_Attrs
+              + (if Chunk_Filter = Filter_None then 0 else 1)));
          Put_U32_LE (Buf, Buffer_Index (Start + 4), 1);
          Put_U32_LE
            (Buf, Buffer_Index (Start + 8), Unsigned_32 (Total - 16));
@@ -1063,6 +1140,25 @@ package body Hd5_Spot.Writer is
             return;
          end if;
       end;
+
+      if Chunk_Filter /= Filter_None then
+         declare
+            Field : Byte_Buffer (1 .. 64) := [others => 0];
+            Blen  : Natural := 0;
+         begin
+            Encode_Filter_Pipeline
+              (Field, Blen, Chunk_Filter, D_Size, Chunk_Level);
+            if Blen not in 32 | 56 then
+               Error := Bad_Layout;
+               return;
+            end if;
+            Emit_Message (Buf, Last, Msg_Filter_Pipeline, Field, Blen, E);
+            if E /= None then
+               Error := E;
+               return;
+            end if;
+         end;
+      end if;
 
       if Is_Chunked then
          declare
@@ -1320,6 +1416,8 @@ package body Hd5_Spot.Writer is
       Data_Len : Unsigned_64;
       Chunk_Rank : Natural range 0 .. Max_Dims;
       Chunk_Dims : Dim_Array;
+      Chunk_Filter : Filter_Kind;
+      Chunk_Level  : Natural range 0 .. 9;
    end record;
 
    type Plan_Dataset_Array is
@@ -1379,6 +1477,7 @@ package body Hd5_Spot.Writer is
       HdrN   : Node_Size_Array;
       ChunkN : Chunk_Count_Array;
       ChunkB : Chunk_Length_Array;
+      Store  : Chunk_Store_Array;
       GrpHdrN : Group_Header_Array;
       AGIdx  : Attr_Row_Array_G;
       AGCount : Attr_Count_Array_G;
@@ -1851,6 +1950,7 @@ package body Hd5_Spot.Writer is
          if Datasets (I).Path_Len > Max_Write_Path
            or else Datasets (I).Rank > Max_Dims
            or else Datasets (I).Chunk_Rank > Max_Dims
+           or else Datasets (I).Chunk_Level > 9
          then
             return;
          end if;
@@ -1864,7 +1964,9 @@ package body Hd5_Spot.Writer is
             D_Size   => Datasets (I).D_Size,
             Data_Len => Datasets (I).Data_Len,
             Chunk_Rank => Datasets (I).Chunk_Rank,
-            Chunk_Dims => Datasets (I).Chunk_Dims);
+            Chunk_Dims => Datasets (I).Chunk_Dims,
+            Chunk_Filter => Datasets (I).Chunk_Filter,
+            Chunk_Level  => Datasets (I).Chunk_Level);
       end loop;
 
       Ok := True;
@@ -1875,6 +1977,7 @@ package body Hd5_Spot.Writer is
    procedure Sort_Multi_Tables (S : in out Multi_Plan_State) is
       TmpG : Plan_Group;
       TmpD : Plan_Dataset;
+      TmpS : Chunk_Size_Array;
    begin
       for I in 1 .. S.NG loop
          for J in 1 .. S.NG loop
@@ -1897,6 +2000,9 @@ package body Hd5_Spot.Writer is
                TmpD := S.DTab (I);
                S.DTab (I) := S.DTab (J);
                S.DTab (J) := TmpD;
+               TmpS := S.Store (I);
+               S.Store (I) := S.Store (J);
+               S.Store (J) := TmpS;
             end if;
          end loop;
       end loop;
@@ -2107,6 +2213,18 @@ package body Hd5_Spot.Writer is
                Error := Bad_Layout;
                return;
             end if;
+            --  Filters are a chunked-dataset property; a filter on a
+            --  contiguous request is a caller error, never guessed.
+            if S.DTab (D).Chunk_Filter /= Filter_None
+              and then S.DTab (D).Chunk_Rank = 0
+            then
+               Error := Bad_Layout;
+               return;
+            end if;
+            if S.DTab (D).Chunk_Level > 9 then
+               Error := Bad_Layout;
+               return;
+            end if;
             if S.DTab (D).Chunk_Rank = 0 then
                Lens := 24;
                S.ChunkN (D) := 0;
@@ -2169,7 +2287,8 @@ package body Hd5_Spot.Writer is
                   Lens := Pad8 (15 + 4 * S.DTab (D).Rank);
                end;
             end if;
-            Hn := 16 + (8 + Ds) + (8 + Ts) + (8 + Lens);
+            Hn := 16 + (8 + Ds) + (8 + Ts) + (8 + Lens)
+              + Filter_Message_Size (S.DTab (D).Chunk_Filter);
             if Hn > 4_096 then
                Error := Unsupported;
                return;
@@ -2411,6 +2530,8 @@ package body Hd5_Spot.Writer is
          S.Layout.Datasets (D).Chunk_Dims := S.DTab (D).Chunk_Dims;
          S.Layout.Datasets (D).Chunk_Count := S.ChunkN (D);
          S.Layout.Datasets (D).Chunk_Bytes := S.ChunkB (D);
+         S.Layout.Datasets (D).Chunk_Filter := S.DTab (D).Chunk_Filter;
+         S.Layout.Datasets (D).Chunk_Level := S.DTab (D).Chunk_Level;
          S.Layout.Datasets (D).Elem_Size := S.DTab (D).D_Size;
          S.Layout.Datasets (D).Chunk_Btree_Addr := 0;
          S.Layout.Datasets (D).N_Attrs := S.ADCount (D);
@@ -2442,11 +2563,45 @@ package body Hd5_Spot.Writer is
       end if;
       for D in 1 .. S.Num_D loop
          S.Layout.Datasets (D).Data_Addr := Cur;
-         if Cur > Unsigned_64'Last - S.DTab (D).Data_Len then
-            Error := Bad_Offset;
-            return;
+         if S.ChunkN (D) = 0 then
+            if Cur > Unsigned_64'Last - S.DTab (D).Data_Len then
+               Error := Bad_Offset;
+               return;
+            end if;
+            Cur := Cur + S.DTab (D).Data_Len;
+         else
+            --  Payload addresses are prefix sums of stored sizes.
+            --  Unfiltered and shuffle-only chunks store the logical
+            --  size; deflate may expand, so the caller supplies the
+            --  measured stored sizes.
+            for E in 1 .. S.ChunkN (D) loop
+               pragma Loop_Invariant (E in 1 .. Max_Write_Chunks);
+               pragma Loop_Invariant
+                 (Cur >= S.Layout.Datasets (D).Data_Addr);
+               declare
+                  St : Natural;
+               begin
+                  if S.DTab (D).Chunk_Filter = Filter_Deflate
+                    or else S.DTab (D).Chunk_Filter = Filter_Shuffle_Deflate
+                  then
+                     St := S.Store (D) (E);
+                  else
+                     St := S.ChunkB (D);
+                  end if;
+                  if St = 0 or else St > Max_Stored_Chunk then
+                     Error := Bad_Layout;
+                     return;
+                  end if;
+                  S.Layout.Datasets (D).Chunk_Stored (E) := St;
+                  S.Layout.Datasets (D).Chunk_Addr (E) := Cur;
+                  if Cur > Unsigned_64'Last - Unsigned_64 (St) then
+                     Error := Bad_Offset;
+                     return;
+                  end if;
+                  Cur := Cur + Unsigned_64 (St);
+               end;
+            end loop;
          end if;
-         Cur := Cur + S.DTab (D).Data_Len;
       end loop;
       S.Layout.Eof_At := Cur;
       S.Layout.N_Groups := S.NG;
@@ -2528,6 +2683,7 @@ package body Hd5_Spot.Writer is
       Datasets    : Dataset_In_Array;
       N_Attrs     : Natural;
       Attrs       : Attr_In_Array;
+      Stored      : Chunk_Store_Array;
       Layout      : out Multi_Layout;
       Error       : out Error_Kind)
    is
@@ -2538,7 +2694,9 @@ package body Hd5_Spot.Writer is
                       (Path_Len => 0, Path => [others => 0], Rank => 0,
                        Dims => [others => 0], D_Class => 0, D_Flags => 0,
                        D_Size => 0, Data_Len => 0,
-                       Chunk_Rank => 0, Chunk_Dims => [others => 0])],
+                       Chunk_Rank => 0, Chunk_Dims => [others => 0],
+                       Chunk_Filter => Filter_None,
+                       Chunk_Level => 0)],
          Num_D  => 0,
          Cnt    => [others => 0],
          CNam   => [others => [others => [others => 0]]],
@@ -2549,6 +2707,7 @@ package body Hd5_Spot.Writer is
          HdrN   => [others => 0],
          ChunkN => [others => 0],
          ChunkB => [others => 0],
+         Store  => Stored,
          GrpHdrN => [others => 0],
          AGIdx  => [others => [others => 0]],
          AGCount => [others => 0],
@@ -2580,6 +2739,10 @@ package body Hd5_Spot.Writer is
                               Is_Chunked => False, Chunk_Rank => 0,
                               Chunk_Dims => [others => 0],
                               Chunk_Count => 0, Chunk_Bytes => 0,
+                              Chunk_Filter => Filter_None,
+                              Chunk_Level => 0,
+                              Chunk_Stored => [others => 0],
+                              Chunk_Addr => [others => 0],
                               Elem_Size => 0,
                               Chunk_Btree_Addr => 0,
                               N_Attrs => 0, Attr_Idx => [others => 0])],

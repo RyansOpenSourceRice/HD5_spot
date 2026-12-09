@@ -14,7 +14,7 @@ project C_Smoke is
    for Exec_Dir use "../bin";
    for Main use ("e2e_c_smoke.c", "e2e_c_write.c",
                    "e2e_c_write_multi.c", "e2e_c_write_attrs.c",
-                   "e2e_c_write_chunked.c");
+                   "e2e_c_write_chunked.c", "e2e_c_write_filtered.c");
    for Create_Missing_Dirs use "True";
 
    package Compiler is

@@ -108,7 +108,7 @@ begin
                Stride : array (1 .. 8) of Natural := [others => 1];
                Outer  : Unsigned_64;
                Coord  : array (1 .. 8) of Unsigned_64 := [others => 0];
-               Stored : Byte_Buffer (1 .. Buffer_Index (Max_Read_Chunk));
+               Stored : Byte_Buffer (1 .. Buffer_Index (Max_Stored_Chunk));
                Decomp : Byte_Buffer (1 .. Buffer_Index (Max_Read_Chunk));
                S_Err  : Error_Kind := None;
                C_Bytes : Natural;
@@ -198,7 +198,7 @@ begin
                            end loop;
                            if Plan.Entries (Idx).Stored_Size = 0
                              or else Plan.Entries (Idx).Stored_Size >
-                               Unsigned_32 (Max_Read_Chunk)
+                               Unsigned_32 (Max_Stored_Chunk)
                            then
                               Put_Line (Standard_Error,
                                 "dataset: UNSUPPORTED");

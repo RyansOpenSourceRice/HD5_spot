@@ -2,7 +2,7 @@
 # Copyright 2026 Ryan
 # SPDX-License-Identifier: Apache-2.0
 #
-# End-to-end oracle for hd5_spot v0.9.0: build fixtures with h5import
+# End-to-end oracle for hd5_spot v0.10.0: build fixtures with h5import
 # and h5py, then check list_group / read_dataset / list_attrs /
 # read_attr against h5ls / h5dump.
 # Needs: h5import h5dump h5ls alr gprbuild gcc-able toolchain,
@@ -380,6 +380,84 @@ sub" ] &&
     ok "h5py reads chunked file"
   else
     no "h5py reads chunked file"
+  fi
+
+  # 7d. filtered chunk writes: shuffle, deflate, shuffle+deflate,
+  #     and an incompressible dataset whose stored chunk exceeds the
+  #     logical size. Ada and C producers must agree byte-for-byte;
+  #     h5dump/h5ls/h5py and our reader must agree.
+  "$BIN/write_filtered" "$TMP/flt_ada.h5" || {
+    no "write_filtered runs"
+  }
+  if "$BIN/e2e_c_write_filtered" "$TMP/flt_c.h5"; then
+    ok "c filtered write runs"
+  else
+    no "c filtered write runs"
+  fi
+  if cmp -s "$TMP/flt_ada.h5" "$TMP/flt_c.h5"; then
+    ok "ada/c filtered files identical"
+  else
+    no "ada/c filtered files identical"
+  fi
+  for D in /dset_i32 /grp/shuf /grp/defl /grp/sd1 /grp/noisy; do
+    "$BIN/read_dataset" "$TMP/flt_ada.h5" "$D" > "$TMP/got_flt.bin" || {
+      no "read back filtered $D runs"
+    }
+    h5dump -d "$D" -o "$TMP/exp_flt.bin" -b "$TMP/flt_ada.h5" >/dev/null 2>&1
+    if cmp -s "$TMP/got_flt.bin" "$TMP/exp_flt.bin"; then
+      ok "filtered $D matches h5dump"
+    else
+      no "filtered $D matches h5dump"
+    fi
+  done
+  if h5ls -r "$TMP/flt_ada.h5" | grep -q "/grp/shuf" &&
+     h5ls -r "$TMP/flt_ada.h5" | grep -q "/grp/defl" &&
+     h5ls -r "$TMP/flt_ada.h5" | grep -q "/grp/sd1" &&
+     h5ls -r "$TMP/flt_ada.h5" | grep -q "/grp/noisy"; then
+    ok "h5ls reads filtered file"
+  else
+    no "h5ls reads filtered file"
+  fi
+  python3 -c "import h5py, numpy as np; f=h5py.File('$TMP/flt_ada.h5','r'); assert f['grp/shuf'].shuffle and f['grp/shuf'].compression is None; assert f['grp/defl'].compression=='gzip' and f['grp/defl'].compression_opts==4; assert f['grp/sd1'].shuffle and f['grp/sd1'].compression=='gzip'; assert f['grp/noisy'].compression=='gzip'; assert np.array_equal(f['grp/shuf'][...], np.arange(1,65).reshape(8,8)); assert np.array_equal(f['grp/defl'][...], np.arange(1,65).reshape(8,8)); assert np.array_equal(f['grp/sd1'][...], np.arange(100,112)); x=1; w=[]
+for i in range(64):
+    x=(x*1664525+1013904223)&0xFFFFFFFF
+    w.append(x if x<2**31 else x-2**32)
+assert np.array_equal(f['grp/noisy'][...].flatten(), np.array(w,dtype=np.int64))"
+  if [ $? -eq 0 ]; then
+    ok "h5py reads filtered file"
+  else
+    no "h5py reads filtered file"
+  fi
+  if h5dump -pH "$TMP/flt_ada.h5" | grep -q "COMPRESSION DEFLATE { LEVEL 4 }" &&
+     h5dump -pH "$TMP/flt_ada.h5" | grep -q "PREPROCESSING SHUFFLE"; then
+    ok "h5dump reads filter pipelines"
+  else
+    no "h5dump reads filter pipelines"
+  fi
+
+  # 7e. A libhdf5 1 MiB incompressible gzip chunk: stored size
+  #     exceeds the logical chunk while the mask stays zero. The
+  #     reader must accept the compressBound headroom.
+  E2E_TMP="$TMP" python3 -c "
+import h5py, numpy as np, os
+rng = np.random.default_rng(7)
+data = rng.integers(-2**31, 2**31-1, size=(262144,), dtype=np.int32)
+with h5py.File(os.path.join(os.environ['E2E_TMP'], 'noisy_big.h5'), 'w', libver='earliest') as f:
+    f.create_dataset('n', data=data, chunks=(262144,), compression='gzip')
+"
+  if [ $? -eq 0 ]; then
+    ok "h5py noisy 1 MiB fixture"
+  else
+    no "h5py noisy 1 MiB fixture"
+  fi
+  "$BIN/read_dataset" "$TMP/noisy_big.h5" /n > "$TMP/got_big.bin" || {
+    no "noisy 1 MiB read runs"
+  }
+  python3 -c "import h5py,sys; f=h5py.File('$TMP/noisy_big.h5','r'); sys.stdout.buffer.write(f['n'][...].tobytes())" > "$TMP/exp_big.bin"
+  if cmp -s "$TMP/got_big.bin" "$TMP/exp_big.bin"; then
+    ok "noisy 1 MiB chunk matches h5py"
+  else
+    no "noisy 1 MiB chunk matches h5py"
   fi
 else
   echo "skip: python3 absent, write oracle skipped"
