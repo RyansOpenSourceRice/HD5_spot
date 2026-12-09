@@ -14,7 +14,9 @@ is SPARK Silver plus tests — not the end state.
 > integer/float datasets, scalar little-endian integer/float attributes,
 > old-style groups) through a streaming API, writes nested
 > multi-dataset files (8 groups / 8 datasets / 16 KiB metadata caps)
-> of contiguous little-endian integer/float datasets, and reads
+> of contiguous little-endian integer/float datasets with
+> creation-time scalar attributes (8 per object, 64 bytes each), and
+> reads
 > chunked datasets (single leaf B-tree, exact division, 64-chunk cap)
 > with shuffle/deflate filters via the C zlib shim (1 MiB chunk cap).
 > Other filters, compressed,
@@ -35,7 +37,7 @@ is SPARK Silver plus tests — not the end state.
 - **C-callable.** `Hd5_Spot.C_API` exports `hd5_open`, `hd5_close`,
   `hd5_read_at`, `hd5_superblock`, `hd5_list_names`, `hd5_list_attrs`,
   `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`,
-  `hd5_write_multi_file`, and
+  `hd5_write_multi_file`, `hd5_write_multi_file_attrs`, and
   `hd5_last_error` with a stable error-code ABI (`include/hd5_spot.h`),
   so C programs can call the library without an Ada toolchain. Static
   linking requires the standard `adainit`/`adafinal` pair around use
@@ -49,7 +51,7 @@ include/    public C header (hd5_spot.h)
 tests/      AUnit suites + runner (tests.gpr),
             E2E oracle (e2e_oracle.sh), differential compat (compat.sh),
             C smoke/write (c_smoke.gpr)
-examples/   open_info / read_chunk / stream_sum / list_group / read_dataset / list_attrs / read_attr / write_dataset / write_multi
+examples/   open_info / read_chunk / stream_sum / list_group / read_dataset / list_attrs / read_attr / write_dataset / write_multi / write_attrs
 ```
 
 ## Build / test / prove

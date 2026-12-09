@@ -136,5 +136,63 @@ for D in /dset_i32 /grp/gdata /grp/sub/fdata; do
   done
 done
 
+# ---- 4. attributes: creation-time scalars on root, group, dataset --
+"$BIN/write_attrs" "$TMP/at_ada.h5" || { echo "FAIL ada attr producer"; exit 1; }
+"$BIN/e2e_c_write_attrs" "$TMP/at_c.h5" || { echo "FAIL c attr producer"; exit 1; }
+if cmp -s "$TMP/at_ada.h5" "$TMP/at_c.h5"; then
+  ok "ada/c attr producers identical"
+else
+  no "ada/c attr producers identical"
+fi
+cat > "$TMP/mkattr.py" <<PY
+import h5py
+import numpy as np
+with h5py.File("$TMP/at_ref.h5", 'w', libver='earliest') as f:
+    d = f.create_dataset('grp/dset', (4,), dtype='<i4',
+                         data=np.arange(10,14, dtype='<i4'))
+    f.attrs.create('version', np.int32(7))
+    f['grp'].attrs.create('level', np.int16(3))
+    d.attrs.create('scale', np.float64(1.5))
+PY
+python3 "$TMP/mkattr.py" || { echo "FAIL h5py attr producer"; exit 1; }
+
+for P in at_ada at_c at_ref; do
+  if [ "$("$BIN/list_attrs" "$TMP/$P.h5" /)" = "version" ] &&
+     [ "$("$BIN/list_attrs" "$TMP/$P.h5" grp)" = "level" ] &&
+     [ "$("$BIN/list_attrs" "$TMP/$P.h5" grp/dset)" = "scale" ]; then
+    ok "attr names match on $P"
+  else
+    no "attr names match on $P"
+  fi
+  for A in /version /grp/level /grp/dset/scale; do
+    case "$A" in
+      /version)        OBJ=/;          NAME=version ;;
+      /grp/level)      OBJ=grp;        NAME=level ;;
+      /grp/dset/scale) OBJ=grp/dset;   NAME=scale ;;
+    esac
+    "$BIN/read_attr" "$TMP/$P.h5" "$OBJ" "$NAME" > "$TMP/got_attr.bin" 2>/dev/null || {
+      no "our attr read $A on $P runs"
+      continue
+    }
+    python3 "$TMP/h5read.py" "$TMP/$P.h5" >/dev/null 2>&1
+    python3 -c "import h5py,sys; f=h5py.File('$TMP/$P.h5','r'); sys.stdout.buffer.write(f['$OBJ'].attrs['$NAME'].tobytes())" > "$TMP/want_attr.bin" 2>/dev/null || {
+      no "h5py attr read $A on $P runs"
+      continue
+    }
+    if cmp -s "$TMP/got_attr.bin" "$TMP/want_attr.bin"; then
+      ok "our/h5py agree attr $A on $P"
+    else
+      no "our/h5py agree attr $A on $P"
+    fi
+  done
+done
+if h5dump -a /version "$TMP/at_ada.h5" 2>/dev/null | grep -q "(0): 7" &&
+   h5dump -a /grp/level "$TMP/at_ada.h5" 2>/dev/null | grep -q "(0): 3" &&
+   h5dump -a /grp/dset/scale "$TMP/at_ada.h5" 2>/dev/null | grep -q "(0): 1.5"; then
+  ok "h5dump reads our attributes"
+else
+  no "h5dump reads our attributes"
+fi
+
 echo "compat: $pass passed, $fail failed"
 exit "$fail"

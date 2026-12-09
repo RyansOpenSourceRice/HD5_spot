@@ -167,6 +167,30 @@ package Hd5_Spot.Groups is
    type Dataset_Spec_Array is
      array (Positive range 1 .. Max_Write_Datasets) of Dataset_Spec;
 
+   Max_Write_Attrs : constant Positive := Hd5_Spot.Writer.Max_Write_Attrs;
+   Max_Write_Attr_Data : constant Positive :=
+     Hd5_Spot.Writer.Max_Write_Attr_Data;
+
+   --  One scalar attribute created with the file. Target names the
+   --  object: Length 0 is the root group, otherwise a group or
+   --  dataset full path (groups exclude root). Name is 1 .. 255
+   --  bytes; D_Class is 0 (fixed-point) or 1 (float); D_Flags the
+   --  order byte; D_Size the element size (int 1/2/4/8, float
+   --  4/8); Data holds D_Size little-endian value bytes.
+   type Attr_Spec is record
+      Target_Len : Natural;
+      Target     : String (1 .. 256);
+      Name_Len   : Natural;
+      Name       : String (1 .. 256);
+      D_Class    : Unsigned_8;
+      D_Flags    : Unsigned_8;
+      D_Size     : Natural;
+      Data       : Byte_Buffer (1 .. Max_Write_Attr_Data);
+   end record;
+
+   type Attr_Spec_Array is
+     array (Positive range 1 .. Max_Write_Attrs) of Attr_Spec;
+
    --  Create a new file with nested groups and contiguous datasets:
    --  v2 superblock, one object header per group (B-tree, SNOD,
    --  heap sized for its links), one v1 dataset header per dataset,
@@ -177,12 +201,20 @@ package Hd5_Spot.Groups is
    --  Unsupported. Values above Max_Read_Chunk are No_Space.
    --  Existing files are truncated; partial files may remain on
    --  Io_Error.
+   --
+   --  Attributes are creation-time only: N_Attrs scalar values are
+   --  placed inline in their object's header (root, group, or
+   --  dataset), at most Writer.Max_Attrs_Per_Object per object and
+   --  Writer.Max_Write_Attrs per file. Dense storage, in-place
+   --  append, and continuation emission are later milestones.
    procedure Create_Multi_File
      (File_Path  : String;
       N_Groups   : Natural;
       Groups     : Group_Name_Array;
       N_Datasets : Natural;
       Datasets   : Dataset_Spec_Array;
+      N_Attrs    : Natural;
+      Attrs      : Attr_Spec_Array;
       Error      : out Error_Kind);
 
    --  Create a new single-dataset file: v2 superblock, root group

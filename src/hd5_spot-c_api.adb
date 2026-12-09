@@ -594,12 +594,14 @@ package body Hd5_Spot.C_API is
       return To_C_Error (E);
    end Hd5_Write_Dataset_File;
 
-   function Hd5_Write_Multi_File
+   function Write_Multi_Inner
      (File      : Interfaces.C.Strings.chars_ptr;
       Groups    : System.Address;
       Ngroups   : size_t;
       Datasets  : System.Address;
-      Ndatasets : size_t) return int
+      Ndatasets : size_t;
+      Attrs     : System.Address;
+      Nattrs    : size_t) return int
    is
       use System.Storage_Elements;
       use type System.Address;
@@ -611,10 +613,16 @@ package body Hd5_Spot.C_API is
         array (0 .. 7) of aliased C_Dataset_In;
       package Dataset_Overlay is
         new System.Address_To_Access_Conversions (C_Dataset_Array);
+      type C_Attr_Array is
+        array (0 .. 63) of aliased C_Attr_In;
+      package Attr_Overlay is
+        new System.Address_To_Access_Conversions (C_Attr_Array);
       G_Array : Hd5_Spot.Groups.Group_Name_Array;
       D_Array : Hd5_Spot.Groups.Dataset_Spec_Array;
+      A_Array : Hd5_Spot.Groups.Attr_Spec_Array;
       NG : Natural := 0;
       Num_D : Natural := 0;
+      Num_A : Natural := 0;
       E  : Error_Kind;
    begin
       for G in G_Array'Range loop
@@ -627,12 +635,20 @@ package body Hd5_Spot.C_API is
             D_Size => 0, Data_Addr => System.Null_Address,
             Data_Len => 0);
       end loop;
+      for A in A_Array'Range loop
+         A_Array (A) :=
+           (Target_Len => 0, Target => [others => ' '],
+            Name_Len => 0, Name => [others => ' '],
+            D_Class => 0, D_Flags => 0, D_Size => 0,
+            Data => [others => 0]);
+      end loop;
       if File = Null_Ptr then
          Note (Bad_Handle);
          return HD5_BAD_HANDLE;
       end if;
       if Ngroups > size_t (Hd5_Spot.Groups.Max_Write_Groups)
         or else Ndatasets > size_t (Hd5_Spot.Groups.Max_Write_Datasets)
+        or else Nattrs > size_t (Hd5_Spot.Groups.Max_Write_Attrs)
       then
          Note (Unsupported);
          return HD5_UNSUPPORTED;
@@ -642,6 +658,10 @@ package body Hd5_Spot.C_API is
          return HD5_BAD_HANDLE;
       end if;
       if Ndatasets > 0 and then Datasets = System.Null_Address then
+         Note (Bad_Handle);
+         return HD5_BAD_HANDLE;
+      end if;
+      if Nattrs > 0 and then Attrs = System.Null_Address then
          Note (Bad_Handle);
          return HD5_BAD_HANDLE;
       end if;
@@ -772,15 +792,117 @@ package body Hd5_Spot.C_API is
                D_Array (D + 1).Data_Len := Unsigned_64 (DS.Len);
             end;
          end loop;
+         Num_A := Natural (Nattrs);
+         for A in 0 .. 63 loop
+            exit when A >= Num_A;
+            declare
+               AS : C_Attr_In renames
+                 Attr_Overlay.To_Pointer (Attrs).all (A);
+               C_Class : Unsigned_8;
+               C_Flags : Unsigned_8;
+               C_Size  : Natural;
+            begin
+               if AS.Target = Null_Ptr or else AS.Name = Null_Ptr then
+                  Note (Bad_Handle);
+                  return HD5_BAD_HANDLE;
+               end if;
+               declare
+                  TS : constant String := Value (AS.Target);
+                  NS : constant String := Value (AS.Name);
+               begin
+                  if TS'Length > 256 then
+                     Note (Bad_Layout);
+                     return HD5_BAD_LAYOUT;
+                  end if;
+                  if NS'Length = 0 or else NS'Length > 255 then
+                     Note (Bad_Layout);
+                     return HD5_BAD_LAYOUT;
+                  end if;
+                  A_Array (A + 1).Target_Len := TS'Length;
+                  for C in 1 .. TS'Length loop
+                     A_Array (A + 1).Target (C) :=
+                       TS (TS'First + (C - 1));
+                  end loop;
+                  A_Array (A + 1).Name_Len := NS'Length;
+                  for C in 1 .. NS'Length loop
+                     A_Array (A + 1).Name (C) :=
+                       NS (NS'First + (C - 1));
+                  end loop;
+               end;
+               if AS.Dtype_Class = 0 then
+                  C_Class := Class_Fixed_Point;
+                  C_Flags := Hd5_Spot.Writer.Order_Signed_LE;
+               elsif AS.Dtype_Class = 1 then
+                  C_Class := Class_Floating;
+                  C_Flags := Hd5_Spot.Writer.Order_Float_LE;
+               elsif AS.Dtype_Class = 2 then
+                  C_Class := Class_Fixed_Point;
+                  C_Flags := Hd5_Spot.Writer.Order_Unsigned_LE;
+               else
+                  Note (Bad_Layout);
+                  return HD5_BAD_LAYOUT;
+               end if;
+               if AS.Dtype_Size in 1 | 2 | 4 | 8 then
+                  C_Size := Natural (AS.Dtype_Size);
+               else
+                  Note (Bad_Layout);
+                  return HD5_BAD_LAYOUT;
+               end if;
+               if C_Class = Class_Floating
+                 and then C_Size /= 4 and then C_Size /= 8
+               then
+                  Note (Unsupported);
+                  return HD5_UNSUPPORTED;
+               end if;
+               if AS.Value = System.Null_Address then
+                  Note (Bad_Handle);
+                  return HD5_BAD_HANDLE;
+               end if;
+               A_Array (A + 1).D_Class := C_Class;
+               A_Array (A + 1).D_Flags := C_Flags;
+               A_Array (A + 1).D_Size := C_Size;
+               for C in 1 .. C_Size loop
+                  A_Array (A + 1).Data (Buffer_Index (C)) :=
+                    U8_Overlay.To_Pointer
+                      (AS.Value + Storage_Offset (C - 1)).all;
+               end loop;
+            end;
+         end loop;
          Hd5_Spot.Groups.Create_Multi_File
-           (Value (File), NG, G_Array, Num_D, D_Array, E);
+           (Value (File), NG, G_Array, Num_D, D_Array,
+            Num_A, A_Array, E);
       exception
          when others =>
             E := Io_Error;
       end;
       Note (E);
       return To_C_Error (E);
+   end Write_Multi_Inner;
+
+   function Hd5_Write_Multi_File
+     (File      : Interfaces.C.Strings.chars_ptr;
+      Groups    : System.Address;
+      Ngroups   : size_t;
+      Datasets  : System.Address;
+      Ndatasets : size_t) return int is
+   begin
+      return Write_Multi_Inner
+        (File, Groups, Ngroups, Datasets, Ndatasets,
+         System.Null_Address, 0);
    end Hd5_Write_Multi_File;
+
+   function Hd5_Write_Multi_File_Attrs
+     (File      : Interfaces.C.Strings.chars_ptr;
+      Groups    : System.Address;
+      Ngroups   : size_t;
+      Datasets  : System.Address;
+      Ndatasets : size_t;
+      Attrs     : System.Address;
+      Nattrs    : size_t) return int is
+   begin
+      return Write_Multi_Inner
+        (File, Groups, Ngroups, Datasets, Ndatasets, Attrs, Nattrs);
+   end Hd5_Write_Multi_File_Attrs;
 
 
 end Hd5_Spot.C_API;

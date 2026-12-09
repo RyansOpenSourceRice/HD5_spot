@@ -46,6 +46,22 @@ package Hd5_Spot.Writer is
    Max_Write_Path : constant Positive := 256;
    Max_Write_Meta : constant Positive := 16_384;
 
+   --  Attribute subset written with the file (creation-time only;
+   --  in-place append is a later milestone). Scalar little-endian
+   --  integer/float values, mirroring the v0.4.0 read subset.
+   --  At most Max_Attrs_Per_Object messages per object header and
+   --  Max_Write_Attrs per file; names are 1 .. 255 bytes plus NUL;
+   --  values are at most Max_Write_Attr_Data bytes; one attribute
+   --  message is at most Max_Write_Attr_Msg; one object header image is
+   --  at most Max_Write_Header bytes (continuation emission is a
+   --  later milestone; readers already follow other writers').
+   Max_Write_Attrs      : constant Positive := 64;
+   Max_Attrs_Per_Object : constant Positive := 8;
+   Max_Write_Attr_Name  : constant Positive := 256;
+   Max_Write_Attr_Data  : constant Positive := 64;
+   Max_Write_Attr_Msg   : constant Positive := 1_024;
+   Max_Write_Header     : constant Positive := 4_096;
+
    --  Dtype order bytes: signed and unsigned fixed-point, float.
    Order_Signed_LE   : constant Unsigned_8 := 16#08#;
    Order_Unsigned_LE : constant Unsigned_8 := 16#00#;
@@ -185,6 +201,30 @@ package Hd5_Spot.Writer is
    type Dataset_In_Array is
      array (Positive range 1 .. Max_Write_Datasets) of Dataset_In;
 
+   --  One scalar attribute to create with the file. Target names the
+   --  object: Length 0 is the root group, otherwise a group or
+   --  dataset path (full path; groups exclude root). Names are
+   --  arbitrary bytes except NUL and need not avoid '/', because
+   --  attributes are not links. Data holds D_Size little-endian
+   --  value bytes (Data_Len = D_Size).
+   type Attr_In is record
+      Target_Len : Natural;
+      Target     : Path_Bytes;
+      Name_Len   : Natural;
+      Name       : Path_Bytes;
+      D_Class    : Unsigned_8;
+      D_Flags    : Unsigned_8;
+      D_Size     : Natural;
+      Data_Len   : Natural;
+      Data       : Byte_Buffer (1 .. Max_Write_Attr_Data);
+   end record;
+
+   type Attr_In_Array is
+     array (Positive range 1 .. Max_Write_Attrs) of Attr_In;
+
+   type Attr_Index_Array is
+     array (Positive range 1 .. Max_Attrs_Per_Object) of Natural;
+
    --  One link inside a group: last-component name, heap offset of
    --  the name in the group heap, the child object-header address
    --  (subgroup header or dataset header), and for subgroup
@@ -212,6 +252,8 @@ package Hd5_Spot.Writer is
       Heap_Seg_Len : Natural;
       N_Links     : Natural;
       Links       : Child_Array;
+      N_Attrs     : Natural;
+      Attr_Idx    : Attr_Index_Array;
    end record;
 
    type Group_Plan_Array is
@@ -224,6 +266,8 @@ package Hd5_Spot.Writer is
       Header_Size : Natural;
       Data_Addr   : File_Offset;
       Data_Size   : Unsigned_64;
+      N_Attrs     : Natural;
+      Attr_Idx    : Attr_Index_Array;
    end record;
 
    type Dataset_Plan_Array is
@@ -257,6 +301,8 @@ package Hd5_Spot.Writer is
       Group_Paths: Group_In_Array;
       N_Datasets : Natural;
       Datasets   : Dataset_In_Array;
+      N_Attrs    : Natural;
+      Attrs      : Attr_In_Array;
       Layout     : out Multi_Layout;
       Error      : out Error_Kind);
 
@@ -311,6 +357,70 @@ package Hd5_Spot.Writer is
        and then (Buf'First = 1 or else Last >= Buf'First - 1)
        and then Rank in 1 .. Max_Dims
        and then D_Size in 1 | 2 | 4 | 8
+       and then Buf'Last <= Buffer_Index'Last - 16_384;
+
+   --  Encoded size of one attribute message: 8-byte message header
+   --  plus the version-1 body (fixed fields, padded name, datatype,
+   --  scalar dataspace, value) padded to 8.
+   function Attribute_Message_Size (A : Attr_In) return Natural
+   with
+     Post => Attribute_Message_Size'Result <= Max_Write_Attr_Msg;
+
+   --  Encode N_Attrs messages (values are the Attrs entries named by
+   --  Idx) starting after Last. Each is a 0x000C version-1 message.
+   procedure Encode_Attribute_Messages
+     (Buf     : in out Byte_Buffer;
+      Last    : in out Natural;
+      N_Attrs : Natural;
+      Attrs   : Attr_In_Array;
+      Idx     : Attr_Index_Array;
+      Error   : out Error_Kind)
+   with
+     Pre => N_Attrs <= Max_Attrs_Per_Object
+       and then Last <= Buf'Last
+       and then (Buf'First = 1 or else Last >= Buf'First - 1)
+       and then Buf'Last <= Buffer_Index'Last - 16_384;
+
+   --  Encode a version-1 group header with its symbol-table message
+   --  plus N_Attrs attribute messages. The header is one block
+   --  (at most Max_Write_Header bytes).
+   procedure Encode_Group_Header_Attrs
+     (Buf        : in out Byte_Buffer;
+      Last       : in out Natural;
+      Btree_Addr : File_Offset;
+      Heap_Addr  : File_Offset;
+      N_Attrs    : Natural;
+      Attrs      : Attr_In_Array;
+      Idx        : Attr_Index_Array;
+      Error      : out Error_Kind)
+   with
+     Pre => N_Attrs <= Max_Attrs_Per_Object
+       and then Last <= Buf'Last
+       and then (Buf'First = 1 or else Last >= Buf'First - 1)
+       and then Buf'Last <= Buffer_Index'Last - 16_384;
+
+   --  Encode a version-1 dataset header (dataspace, datatype,
+   --  contiguous layout) plus N_Attrs attribute messages.
+   procedure Encode_Dataset_Header_Attrs
+     (Buf       : in out Byte_Buffer;
+      Last      : in out Natural;
+      Rank      : Natural;
+      Dims      : Dim_Array;
+      D_Class   : Unsigned_8;
+      D_Flags   : Unsigned_8;
+      D_Size    : Natural;
+      Data_Addr : File_Offset;
+      Data_Size : Unsigned_64;
+      N_Attrs   : Natural;
+      Attrs     : Attr_In_Array;
+      Idx       : Attr_Index_Array;
+      Error     : out Error_Kind)
+   with
+     Pre => Last <= Buf'Last
+       and then (Buf'First = 1 or else Last >= Buf'First - 1)
+       and then Rank in 1 .. Max_Dims
+       and then D_Size in 1 | 2 | 4 | 8
+       and then N_Attrs <= Max_Attrs_Per_Object
        and then Buf'Last <= Buffer_Index'Last - 16_384;
 
 end Hd5_Spot.Writer;

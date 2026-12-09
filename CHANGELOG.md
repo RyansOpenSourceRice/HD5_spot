@@ -5,6 +5,41 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-09
+
+### Added
+
+- Creation-time attribute writes: `Writer.Place_Multi_Attrs` and
+  `Encode_Attribute_Messages` place scalar 0x000C version-1
+  messages inline in root, group, or dataset headers;
+  `Groups.Create_Multi_File` carries an attribute array and sizes
+  every object header before assigning addresses. Little-endian
+  fixed-point (1/2/4/8) and floating (4/8) values, scalar dataspace,
+  datatype encoding shared with datasets. Caps: 8 per object, 64
+  per file, names 1..255 bytes, values at most 64 bytes, one
+  message at most 1 KiB, one object header at most 4 KiB.
+  Unknown targets, duplicate names, and out-of-subset dtypes report
+  `Bad_Layout`/`Unsupported`, never a miswrite.
+- C API `hd5_write_multi_file_attrs` with `struct hd5_attr_spec`
+  (binding only; the Ada planner owns all validation and encoding).
+  `hd5_write_multi_file` is unchanged and delegates with zero
+  attributes.
+- Example `write_attrs` (root int32, group int16, dataset float64)
+  and C test `e2e_c_write_attrs`; Ada and C producers are
+  byte-identical.
+- Tests: AUnit Writer suite grows to 16 routines (56 total);
+  E2E oracle 43 checks (attribute presence, names, values via our
+  reader, h5dump, h5py); differential compat 34 checks (Ada/C/h5py
+  producers crossed with our reader and h5py).
+- Proof: flow 299 checks, Silver 1,951 checks, zero unproved, peak
+  engine RSS 1.2 GiB.
+
+### Out of scope (tracked in ROADMAP.md)
+
+- Attributes on existing files (append/rewrite), dense/fractal-heap
+  attribute storage, continuation-block emission, array/string/
+  enum/compound attribute values, big-endian attribute data.
+
 ## [0.7.0] - 2026-12-09
 
 ### Added
