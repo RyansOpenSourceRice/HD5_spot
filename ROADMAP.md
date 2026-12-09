@@ -4,7 +4,7 @@ Silver is the starting point, not the end state. Tests ship from day one.
 Each entry below moves the contract in `SPECIFICATION.md` and records the
 delta in `CHANGELOG.md` in the same change.
 
-## Works today (v0.7.0)
+## Works today (v0.8.0)
 
 - Superblock parse: versions 0/2/3, sizes of offsets/lengths 2/4/8.
   Superblock v2 write with Jenkins checksum.
@@ -25,29 +25,50 @@ delta in `CHANGELOG.md` in the same change.
   datasets, streamed values), verified by h5dump/h5ls/h5py and a
   byte-identical read-back plus the differential compat oracle
   (Ada/C/h5py producers crossed with our/h5dump/h5py readers).
+- Creation-time scalar attribute writes (v0.8.0): 0x000C version-1
+  messages inline in root, group, or dataset headers; little-endian
+  integer/float values. Verified through our reader, h5dump and
+  h5py, with Ada/C producers byte-identical.
 - Streaming element reads, `read_dataset` and `read_attr` to stdout,
   `write_dataset` to new files.
 - C API: `hd5_open`, `hd5_close`, `hd5_read_at`, `hd5_superblock`,
   `hd5_last_error`, `hd5_list_names`, `hd5_list_attrs`,
   `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`,
   `hd5_write_multi_file` (+ `include/hd5_spot.h`).
-- AUnit suites (53 routines) via `alr test`; E2E oracle
+- AUnit suites (56 routines) via `alr test`; E2E oracle
   (`tests/e2e_oracle.sh`) green against `h5import` + `h5py` fixtures
   plus our own written files, h5import chunked fixtures, and h5py
   single/multi rank-1/rank-2 chunked fixtures plus shuffle,
   deflate, and shuffle+deflate fixtures with a fletcher32
-  refusal, plus multi-dataset nested-group writes.
+  refusal, plus multi-dataset nested-group writes and
+  attribute-carrying files.
 - Differential compat oracle (`tests/compat.sh`, CI `compat` job)
   green: Ada/C/h5py producers crossed with our/h5dump/h5py readers.
 - `gnatprove --mode=silver --level=2 --checks-as-errors=on` clean.
 
-## Does NOT work yet (explicit non-goals for v0.1.0)
+## Does NOT work yet
 
-Chunked/compact/filtered datasets, compression, attributes, groups and
-links, object header v2, big-endian data, variable-length/compound/enum
-datatypes, any writing. These return `Unsupported`, never a misread.
+Chunked writes, compact datasets, object header v2, big-endian data,
+variable-length/compound/enum datatypes, dense attribute storage,
+attributes on existing files, and symbolic links. Reads of
+unsupported structures return `Unsupported`, never a misread; the
+writer refuses them before emitting a byte.
 
-## Phases (v0.5.0 complete)
+### Attribute write gaps (v0.8.0 -> next attribute milestone)
+
+- **Append/rewrite on existing files.** The writer is single-shot;
+  adding an attribute to an existing object needs header growth or
+  relocation plus free-space handling.
+- **Continuation-block emission.** Attributes are inline only, and
+  the 4 KiB per-header cap keeps that true. Readers already follow
+  other writers' continuations.
+- **Dense/fractal-heap attribute storage** for large sets.
+- **Array, string, enum, compound, variable-length, and big-endian
+  attribute values** (scalar little-endian integer/float only).
+- **Shared datatype/dataspace references** inside attribute
+  messages.
+
+## Phases (v0.8.0 complete)
 
 - v0.5.0: write path (v2 superblock + one contiguous dataset per
   file), layout planner, three structural lessons (K-sized nodes,
@@ -63,9 +84,10 @@ datatypes, any writing. These return `Unsupported`, never a misread.
 - v0.7.0: multi-dataset and nested-group writes (planner and encoder
   generalization of the v0.5.0 single-dataset path; still contiguous
   little-endian integer/float values only).
-- v0.8.0: attribute writes (scalar little-endian integer/float
-  `0x000C` messages mirroring the v0.4.0 read subset, including
-  object-header growth handling).
+- v0.8.0: attribute writes (creation-time scalar little-endian
+  integer/float `0x000C` messages mirroring the v0.4.0 read subset,
+  inline headers up to 4 KiB; append and dense storage tracked
+  above).
 - v0.9.0: chunked writes (chunked layout and chunk indexing on write,
   verified against the v0.6.0 read path; single-shot first, streaming
   later).

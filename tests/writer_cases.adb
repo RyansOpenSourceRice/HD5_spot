@@ -6,6 +6,7 @@ with AUnit.Assertions; use AUnit.Assertions;
 with Interfaces; use Interfaces;
 with Hd5_Spot; use Hd5_Spot;
 with Hd5_Spot.Dataset; use Hd5_Spot.Dataset;
+with Hd5_Spot.Attributes;
 with Hd5_Spot.Groups;
 with Hd5_Spot.Stream_File;
 with Hd5_Spot.Superblock; use Hd5_Spot.Superblock;
@@ -14,6 +15,22 @@ with Hd5_Spot.Writer; use Hd5_Spot.Writer;
 with System;
 
 package body Writer_Cases is
+
+   --  Empty attribute sets for the pre-v0.8.0 planner/creation cases.
+   subtype Principal_Attrs is Hd5_Spot.Writer.Attr_In_Array;
+   subtype Spec_Attrs is Hd5_Spot.Groups.Attr_Spec_Array;
+   No_Attrs : constant Principal_Attrs :=
+     [others =>
+        (Target_Len => 0, Target => [others => 0],
+         Name_Len => 0, Name => [others => 0],
+         D_Class => 0, D_Flags => 0, D_Size => 0,
+         Data_Len => 0, Data => [others => 0])];
+   No_Attrs_Specs : constant Spec_Attrs :=
+     [others =>
+        (Target_Len => 0, Target => [others => ' '],
+         Name_Len => 0, Name => [others => ' '],
+         D_Class => 0, D_Flags => 0, D_Size => 0,
+         Data => [others => 0])];
 
    package Runner is new AUnit.Test_Caller (Case_T);
 
@@ -338,7 +355,7 @@ package body Writer_Cases is
       D (3).D_Flags := Order_Float_LE;
       D (3).D_Size := 8;
       D (3).Data_Len := 64;
-      Plan_Multi_File (2, G, 3, D, L, Error);
+      Plan_Multi_File (2, G, 3, D, 0, No_Attrs, L, Error);
       Assert (Error = None, "multi plan ok, got " & Error'Image);
       Assert (L.N_Groups = 3, "root + 2 groups");
       Assert (L.N_Datasets = 3, "3 datasets");
@@ -430,14 +447,14 @@ package body Writer_Cases is
       D (1).D_Size := 1;
       D (1).Data_Len := 1;
       D (2) := D (1);
-      Plan_Multi_File (0, G, 2, D, L, Error);
+      Plan_Multi_File (0, G, 2, D, 0, No_Attrs, L, Error);
       Assert (Error = Bad_Layout, "dup paths malformed");
       --  Empty explicit group with no children is Unsupported.
       G (1).Len := 3;
       Set_Path (G (1).Text, "lonely");
       D (2).Path_Len := 1;
       Set_Path (D (2).Path, "b");
-      Plan_Multi_File (1, G, 2, D, L, Error);
+      Plan_Multi_File (1, G, 2, D, 0, No_Attrs, L, Error);
       Assert (Error = Unsupported, "empty group deferred");
       --  Nine datasets in root exceed the 8-link SNOD child.
       for I in 1 .. 8 loop
@@ -451,7 +468,7 @@ package body Writer_Cases is
          D (I).D_Size := 1;
          D (I).Data_Len := 1;
       end loop;
-      Plan_Multi_File (0, G, 8, D, L, Error);
+      Plan_Multi_File (0, G, 8, D, 0, No_Attrs, L, Error);
       Assert (Error = None, "8 links fit, got " & Error'Image);
    end Test_Multi_Refusals;
 
@@ -502,7 +519,7 @@ package body Writer_Cases is
          Rank => 1, Dims => [8, others => 0],
          D_Class => Class_Fixed_Point, D_Flags => 16#08#,
          D_Size => 8, Data_Addr => D2'Address, Data_Len => 64);
-      Create_Multi_File ("test_multi_tmp.h5", 1, G, 2, Specs, Error);
+      Create_Multi_File ("test_multi_tmp.h5", 1, G, 2, Specs, 0, No_Attrs_Specs, Error);
       Assert (Error = None, "multi write ok, got " & Error'Image);
       Hd5_Spot.Stream_File.Open_Read ("test_multi_tmp.h5", H, Error);
       Assert (Error = None, "reopen ok");
@@ -543,6 +560,327 @@ package body Writer_Cases is
    EncM_Case    : aliased Runner.Test_Case;
    RejM_Case    : aliased Runner.Test_Case;
    RtM_Case     : aliased Runner.Test_Case;
+   AttrPlan_Case : aliased Runner.Test_Case;
+   AttrRej_Case  : aliased Runner.Test_Case;
+   AttrRt_Case   : aliased Runner.Test_Case;
+
+   procedure Test_Attr_Plan (T : in out Case_T) is
+      pragma Unreferenced (T);
+      G : Group_In_Array;
+      D : Dataset_In_Array;
+      A : Attr_In_Array := No_Attrs;
+      L0, L1 : Multi_Layout;
+      Error : Error_Kind;
+   begin
+      for I in G'Range loop
+         G (I) := (Len => 0, Text => [others => 0]);
+      end loop;
+      for I in D'Range loop
+         D (I) :=
+           (Path_Len => 0, Path => [others => 0], Rank => 0,
+            Dims => [others => 0], D_Class => 0, D_Flags => 0,
+            D_Size => 0, Data_Len => 0);
+      end loop;
+      G (1).Len := 3;
+      G (1).Text (1 .. 3) :=
+        [Unsigned_8 (Character'Pos ('g')),
+         Unsigned_8 (Character'Pos ('r')),
+         Unsigned_8 (Character'Pos ('p'))];
+      D (1).Path_Len := 8;
+      D (1).Path (1 .. 8) :=
+        [Unsigned_8 (Character'Pos ('g')),
+         Unsigned_8 (Character'Pos ('r')),
+         Unsigned_8 (Character'Pos ('p')),
+         Unsigned_8 (Character'Pos ('/')),
+         Unsigned_8 (Character'Pos ('d')),
+         Unsigned_8 (Character'Pos ('s')),
+         Unsigned_8 (Character'Pos ('e')),
+         Unsigned_8 (Character'Pos ('t'))];
+      D (1).Rank := 1;
+      D (1).Dims (1) := 4;
+      D (1).D_Class := Class_Fixed_Point;
+      D (1).D_Flags := Order_Signed_LE;
+      D (1).D_Size := 4;
+      D (1).Data_Len := 16;
+
+      Plan_Multi_File (1, G, 1, D, 0, No_Attrs, L0, Error);
+      Assert (Error = None, "attr baseline plan ok");
+
+      A (1).Name_Len := 7;
+      A (1).Name (1 .. 7) :=
+        [Unsigned_8 (Character'Pos ('v')),
+         Unsigned_8 (Character'Pos ('e')),
+         Unsigned_8 (Character'Pos ('r')),
+         Unsigned_8 (Character'Pos ('s')),
+         Unsigned_8 (Character'Pos ('i')),
+         Unsigned_8 (Character'Pos ('o')),
+         Unsigned_8 (Character'Pos ('n'))];
+      A (1).D_Class := Class_Fixed_Point;
+      A (1).D_Flags := Order_Signed_LE;
+      A (1).D_Size := 4;
+      A (1).Data_Len := 4;
+      A (1).Data (1 .. 4) := [7, 0, 0, 0];
+      A (2) := A (1);
+      A (2).Target_Len := 3;
+      A (2).Target (1 .. 3) :=
+        [Unsigned_8 (Character'Pos ('g')),
+         Unsigned_8 (Character'Pos ('r')),
+         Unsigned_8 (Character'Pos ('p'))];
+      A (2).Name_Len := 5;
+      A (2).Name (1 .. 5) :=
+        [Unsigned_8 (Character'Pos ('l')),
+         Unsigned_8 (Character'Pos ('e')),
+         Unsigned_8 (Character'Pos ('v')),
+         Unsigned_8 (Character'Pos ('e')),
+         Unsigned_8 (Character'Pos ('l'))];
+      A (2).D_Size := 2;
+      A (2).Data_Len := 2;
+      A (2).Data (1 .. 2) := [3, 0];
+      A (3) := A (1);
+      A (3).Target_Len := 8;
+      A (3).Target (1 .. 8) :=
+        [Unsigned_8 (Character'Pos ('g')),
+         Unsigned_8 (Character'Pos ('r')),
+         Unsigned_8 (Character'Pos ('p')),
+         Unsigned_8 (Character'Pos ('/')),
+         Unsigned_8 (Character'Pos ('d')),
+         Unsigned_8 (Character'Pos ('s')),
+         Unsigned_8 (Character'Pos ('e')),
+         Unsigned_8 (Character'Pos ('t'))];
+      A (3).Name_Len := 5;
+      A (3).Name (1 .. 5) :=
+        [Unsigned_8 (Character'Pos ('s')),
+         Unsigned_8 (Character'Pos ('c')),
+         Unsigned_8 (Character'Pos ('a')),
+         Unsigned_8 (Character'Pos ('l')),
+         Unsigned_8 (Character'Pos ('e'))];
+      A (3).D_Class := Class_Floating;
+      A (3).D_Flags := Order_Float_LE;
+      A (3).D_Size := 8;
+      A (3).Data_Len := 8;
+
+      Assert (Attribute_Message_Size (A (1)) = 56, "root attr size 56");
+      Assert (Attribute_Message_Size (A (2)) = 56, "group attr size 56");
+      Assert (Attribute_Message_Size (A (3)) = 64, "dset attr size 64");
+
+      Plan_Multi_File (1, G, 1, D, 3, A, L1, Error);
+      Assert (Error = None, "attr plan ok, got " & Error'Image);
+      Assert (L1.Groups (1).N_Attrs = 1, "root one attr");
+      Assert (L1.Groups (2).N_Attrs = 1, "grp one attr");
+      Assert (L1.Datasets (1).N_Attrs = 1, "dset one attr");
+      Assert (L1.Meta_End = L0.Meta_End + 176,
+        "metadata grew by the three messages");
+   end Test_Attr_Plan;
+
+   procedure Test_Attr_Refusals (T : in out Case_T) is
+      pragma Unreferenced (T);
+      G : Group_In_Array;
+      D : Dataset_In_Array;
+      A : Attr_In_Array := No_Attrs;
+      L : Multi_Layout;
+      Error : Error_Kind;
+   begin
+      for I in G'Range loop
+         G (I) := (Len => 0, Text => [others => 0]);
+      end loop;
+      for I in D'Range loop
+         D (I) :=
+           (Path_Len => 0, Path => [others => 0], Rank => 0,
+            Dims => [others => 0], D_Class => 0, D_Flags => 0,
+            D_Size => 0, Data_Len => 0);
+      end loop;
+      D (1).Path_Len := 4;
+      D (1).Path (1 .. 4) :=
+        [Unsigned_8 (Character'Pos ('d')),
+         Unsigned_8 (Character'Pos ('s')),
+         Unsigned_8 (Character'Pos ('e')),
+         Unsigned_8 (Character'Pos ('t'))];
+      D (1).Rank := 1;
+      D (1).Dims (1) := 2;
+      D (1).D_Class := Class_Fixed_Point;
+      D (1).D_Flags := Order_Signed_LE;
+      D (1).D_Size := 4;
+      D (1).Data_Len := 8;
+      A (1).Name_Len := 1;
+      A (1).Name (1) := Unsigned_8 (Character'Pos ('a'));
+      A (1).D_Class := Class_Fixed_Point;
+      A (1).D_Flags := Order_Signed_LE;
+      A (1).D_Size := 4;
+      A (1).Data_Len := 4;
+
+      --  Unknown target.
+      A (1).Target_Len := 7;
+      A (1).Target (1 .. 7) :=
+        [Unsigned_8 (Character'Pos ('m')),
+         Unsigned_8 (Character'Pos ('i')),
+         Unsigned_8 (Character'Pos ('s')),
+         Unsigned_8 (Character'Pos ('s')),
+         Unsigned_8 (Character'Pos ('i')),
+         Unsigned_8 (Character'Pos ('n')),
+         Unsigned_8 (Character'Pos ('g'))];
+      Plan_Multi_File (0, G, 1, D, 1, A, L, Error);
+      Assert (Error = Bad_Layout, "unknown target refused");
+
+      --  Duplicate name on the same target.
+      A (1).Target_Len := 0;
+      A (2) := A (1);
+      Plan_Multi_File (0, G, 1, D, 2, A, L, Error);
+      Assert (Error = Bad_Layout, "duplicate name refused");
+
+      --  Value length must equal the element size.
+      A (2) := A (1);
+      A (1).Data_Len := 3;
+      Plan_Multi_File (0, G, 1, D, 1, A, L, Error);
+      Assert (Error = Bad_Layout, "short value refused");
+      A (1).Data_Len := 4;
+
+      --  Float width and class are bounded.
+      A (1).D_Class := Class_Floating;
+      A (1).D_Size := 2;
+      A (1).Data_Len := 2;
+      Plan_Multi_File (0, G, 1, D, 1, A, L, Error);
+      Assert (Error = Unsupported, "float16 refused");
+      A (1).D_Class := 9;
+      A (1).D_Size := 4;
+      A (1).Data_Len := 4;
+      Plan_Multi_File (0, G, 1, D, 1, A, L, Error);
+      Assert (Error = Unsupported, "unknown class refused");
+
+      --  Nine attributes on one object exceed the per-object cap.
+      A (1).D_Class := Class_Fixed_Point;
+      A (1).D_Flags := Order_Signed_LE;
+      A (1).D_Size := 4;
+      A (1).Data_Len := 4;
+      for K in 2 .. 9 loop
+         A (K) := A (1);
+         A (K).Name_Len := 1;
+         A (K).Name (1) :=
+           Unsigned_8 (Character'Pos ('a') + Unsigned_8 (K));
+      end loop;
+      Plan_Multi_File (0, G, 1, D, 9, A, L, Error);
+      Assert (Error = Unsupported, "9 attrs on one object refused");
+   end Test_Attr_Refusals;
+
+   procedure Test_Attr_Round_Trip (T : in out Case_T) is
+      pragma Unreferenced (T);
+      use Hd5_Spot.Groups;
+      G : Group_Name_Array;
+      Specs : Dataset_Spec_Array;
+      Attrs : Attr_Spec_Array := No_Attrs_Specs;
+      Values : Byte_Buffer (1 .. 16) := [others => 0];
+      H : Hd5_Spot.Stream_File.Handle;
+      Head : Byte_Buffer (1 .. 512) := [others => 0];
+      Super : Superblock_View;
+      Hdr : Byte_Buffer (1 .. 4096);
+      Hdr_Total : Natural;
+      Addr : File_Offset;
+      Want : Byte_Buffer (1 .. Hd5_Spot.Attributes.Max_Attr_Name) :=
+        [others => 0];
+      Class : Unsigned_8;
+      Size : Positive;
+      Pos : Buffer_Index;
+      Len : Natural;
+      Error : Error_Kind;
+   begin
+      for I in G'Range loop
+         G (I) := (Len => 0, Text => [others => ' ']);
+      end loop;
+      G (1) := (Len => 3, Text => ['g', 'r', 'p', others => ' ']);
+      for I in Specs'Range loop
+         Specs (I) :=
+           (Path_Len => 0, Path => [others => ' '], Rank => 0,
+            Dims => [others => 0], D_Class => 0, D_Flags => 0,
+            D_Size => 0, Data_Addr => System.Null_Address,
+            Data_Len => 0);
+      end loop;
+      for I in 1 .. 4 loop
+         Values (Buffer_Index ((I - 1) * 4 + 1)) := Unsigned_8 (9 + I);
+      end loop;
+      Specs (1) :=
+        (Path_Len => 8,
+         Path => ['g', 'r', 'p', '/', 'd', 's', 'e', 't', others => ' '],
+         Rank => 1, Dims => [4, others => 0],
+         D_Class => Class_Fixed_Point, D_Flags => 16#08#,
+         D_Size => 4, Data_Addr => Values'Address, Data_Len => 16);
+      Attrs (1) :=
+        (Target_Len => 0, Target => [others => ' '],
+         Name_Len => 7,
+         Name => ['v', 'e', 'r', 's', 'i', 'o', 'n', others => ' '],
+         D_Class => Class_Fixed_Point, D_Flags => 16#08#, D_Size => 4,
+         Data => [7, 0, 0, 0, others => 0]);
+      Attrs (2) :=
+        (Target_Len => 3, Target => ['g', 'r', 'p', others => ' '],
+         Name_Len => 5,
+         Name => ['l', 'e', 'v', 'e', 'l', others => ' '],
+         D_Class => Class_Fixed_Point, D_Flags => 16#08#, D_Size => 2,
+         Data => [3, 0, others => 0]);
+      Attrs (3) :=
+        (Target_Len => 8,
+         Target => ['g', 'r', 'p', '/', 'd', 's', 'e', 't', others => ' '],
+         Name_Len => 5,
+         Name => ['s', 'c', 'a', 'l', 'e', others => ' '],
+         D_Class => Class_Floating, D_Flags => 16#20#, D_Size => 8,
+         Data => [0, 0, 0, 0, 0, 0, 248, 63, others => 0]);
+      Create_Multi_File
+        ("test_attrs_tmp.h5", 1, G, 1, Specs, 3, Attrs, Error);
+      Assert (Error = None, "attr write ok, got " & Error'Image);
+      Hd5_Spot.Stream_File.Open_Read ("test_attrs_tmp.h5", H, Error);
+      Assert (Error = None, "attr reopen ok");
+      Hd5_Spot.Stream_File.Read_At (H, 0, Head, Error);
+      Assert (Error = None, "attr superblock read");
+      Parse (Head, Head'First, Super, Error);
+      Assert (Error = None and then Super.Version = 2, "attr v2 root");
+
+      --  Root attribute.
+      Hd5_Spot.Groups.Read_Header
+        (H, Super.Root_Header_Address, Super.Size_Of_Offsets,
+         Super.Size_Of_Lengths, Hdr, Hdr_Total, Error);
+      Assert (Error = None, "root header read");
+      Want := [others => 0];
+      Want (1 .. 7) :=
+        [Unsigned_8 (Character'Pos ('v')),
+         Unsigned_8 (Character'Pos ('e')),
+         Unsigned_8 (Character'Pos ('r')),
+         Unsigned_8 (Character'Pos ('s')),
+         Unsigned_8 (Character'Pos ('i')),
+         Unsigned_8 (Character'Pos ('o')),
+         Unsigned_8 (Character'Pos ('n'))];
+      Hd5_Spot.Attributes.Find_Value
+        (Hdr (1 .. Hdr_Total), Hdr'First, Super.Size_Of_Offsets,
+         Super.Size_Of_Lengths, Want (1 .. 7),
+         Class, Size, Pos, Len, Error);
+      Assert (Error = None, "root attr found, got " & Error'Image);
+      Assert (Class = Class_Fixed_Point and then Size = 4 and then Len = 4,
+        "root attr type");
+      Assert (Hdr (Pos .. Pos + 3) = [7, 0, 0, 0], "root attr value");
+
+      --  Dataset attribute.
+      Hd5_Spot.Groups.Resolve_Path
+        (H, Super.Root_Header_Address, Super.Size_Of_Offsets,
+         Super.Size_Of_Lengths, "grp/dset", Addr, Error);
+      Assert (Error = None, "attr resolve ok");
+      Hd5_Spot.Groups.Read_Header
+        (H, Addr, Super.Size_Of_Offsets, Super.Size_Of_Lengths,
+         Hdr, Hdr_Total, Error);
+      Assert (Error = None, "dset header read");
+      Want := [others => 0];
+      Want (1 .. 5) :=
+        [Unsigned_8 (Character'Pos ('s')),
+         Unsigned_8 (Character'Pos ('c')),
+         Unsigned_8 (Character'Pos ('a')),
+         Unsigned_8 (Character'Pos ('l')),
+         Unsigned_8 (Character'Pos ('e'))];
+      Hd5_Spot.Attributes.Find_Value
+        (Hdr (1 .. Hdr_Total), Hdr'First, Super.Size_Of_Offsets,
+         Super.Size_Of_Lengths, Want (1 .. 5),
+         Class, Size, Pos, Len, Error);
+      Assert (Error = None, "dset attr found, got " & Error'Image);
+      Assert (Class = Class_Floating and then Size = 8 and then Len = 8,
+        "dset attr type");
+      Assert (Hdr (Pos .. Pos + 7) =
+        [0, 0, 0, 0, 0, 0, 248, 63], "dset attr value");
+      Hd5_Spot.Stream_File.Close (H);
+   end Test_Attr_Round_Trip;
 
    function Suite return Access_Test_Suite is
       S : constant Access_Test_Suite := New_Suite;
@@ -569,6 +907,12 @@ package body Writer_Cases is
         Test_Multi_Refusals'Access);
       Runner.Create (RtM_Case, "multi round trip",
         Test_Multi_Round_Trip'Access);
+      Runner.Create (AttrPlan_Case, "attr plan",
+        Test_Attr_Plan'Access);
+      Runner.Create (AttrRej_Case, "attr refusals",
+        Test_Attr_Refusals'Access);
+      Runner.Create (AttrRt_Case, "attr round trip",
+        Test_Attr_Round_Trip'Access);
       S.Add_Test (Jenkins_Case'Access);
       S.Add_Test (Sb_Case'Access);
       S.Add_Test (Plan_Case'Access);
@@ -582,6 +926,9 @@ package body Writer_Cases is
       S.Add_Test (EncM_Case'Access);
       S.Add_Test (RejM_Case'Access);
       S.Add_Test (RtM_Case'Access);
+      S.Add_Test (AttrPlan_Case'Access);
+      S.Add_Test (AttrRej_Case'Access);
+      S.Add_Test (AttrRt_Case'Access);
       return S;
    end Suite;
 

@@ -792,6 +792,8 @@ package body Hd5_Spot.Groups is
       Groups     : Group_Name_Array;
       N_Datasets : Natural;
       Datasets   : Dataset_Spec_Array;
+      N_Attrs    : Natural;
+      Attrs      : Attr_Spec_Array;
       Error      : out Error_Kind)
    is
       use Hd5_Spot.Writer;
@@ -799,6 +801,7 @@ package body Hd5_Spot.Groups is
       use type System.Address;
       WGroups : Group_In_Array;
       WDatasets : Dataset_In_Array;
+      WAttrs  : Attr_In_Array;
       Layout  : Multi_Layout;
       Img     : Byte_Buffer (1 .. Buffer_Index (16_384));
       Last    : Natural := 0;
@@ -812,6 +815,7 @@ package body Hd5_Spot.Groups is
       end if;
       if N_Groups > Max_Write_Groups
         or else N_Datasets > Max_Write_Datasets
+        or else N_Attrs > Max_Write_Attrs
       then
          Error := Unsupported;
          return;
@@ -879,8 +883,50 @@ package body Hd5_Spot.Groups is
          WDatasets (I).Data_Len := Datasets (I).Data_Len;
       end loop;
 
+      for A in 1 .. Max_Write_Attrs loop
+         WAttrs (A) :=
+           (Target_Len => 0, Target => [others => 0],
+            Name_Len => 0, Name => [others => 0],
+            D_Class => 16#FF#, D_Flags => 0, D_Size => 0,
+            Data_Len => 0, Data => [others => 0]);
+         exit when A > N_Attrs;
+         if Attrs (A).Target_Len > 256
+           or else Attrs (A).Name_Len not in 1 .. 255
+           or else Attrs (A).D_Size not in 1 .. Max_Write_Attr_Data
+         then
+            return;
+         end if;
+         WAttrs (A).Target_Len := Attrs (A).Target_Len;
+         for B in 1 .. 256 loop
+            exit when B > Attrs (A).Target_Len;
+            if Attrs (A).Target (B) = Character'Val (0) then
+               return;
+            end if;
+            WAttrs (A).Target (B) :=
+              Unsigned_8 (Character'Pos (Attrs (A).Target (B)));
+         end loop;
+         WAttrs (A).Name_Len := Attrs (A).Name_Len;
+         for B in 1 .. 256 loop
+            exit when B > Attrs (A).Name_Len;
+            if Attrs (A).Name (B) = Character'Val (0) then
+               return;
+            end if;
+            WAttrs (A).Name (B) :=
+              Unsigned_8 (Character'Pos (Attrs (A).Name (B)));
+         end loop;
+         WAttrs (A).D_Class := Attrs (A).D_Class;
+         WAttrs (A).D_Flags := Attrs (A).D_Flags;
+         WAttrs (A).D_Size := Attrs (A).D_Size;
+         WAttrs (A).Data_Len := Attrs (A).D_Size;
+         for B in 1 .. Attrs (A).D_Size loop
+            WAttrs (A).Data (Buffer_Index (B)) :=
+              Attrs (A).Data (Buffer_Index (B));
+         end loop;
+      end loop;
+
       Plan_Multi_File
-        (N_Groups, WGroups, N_Datasets, WDatasets, Layout, E);
+        (N_Groups, WGroups, N_Datasets, WDatasets,
+         N_Attrs, WAttrs, Layout, E);
       if E /= None then
          Error := E;
          return;
@@ -904,9 +950,11 @@ package body Hd5_Spot.Groups is
       end if;
       for G in 1 .. Max_Write_Groups loop
          exit when G > Layout.N_Groups;
-         Encode_Group_Header
+         Encode_Group_Header_Attrs
            (Img, Last, Layout.Groups (G).Btree_Addr,
-            Layout.Groups (G).Heap_Addr, E);
+            Layout.Groups (G).Heap_Addr,
+            Layout.Groups (G).N_Attrs, WAttrs,
+            Layout.Groups (G).Attr_Idx, E);
          if E /= None then
             Error := E;
             return;
@@ -1003,12 +1051,14 @@ package body Hd5_Spot.Groups is
                Error := Bad_Layout;
                return;
             end if;
-            Encode_Dataset_Header
+            Encode_Dataset_Header_Attrs
               (Img, Last, Datasets (Found).Rank,
                Datasets (Found).Dims, Datasets (Found).D_Class,
                Datasets (Found).D_Flags, Datasets (Found).D_Size,
                Layout.Datasets (D).Data_Addr,
-               Layout.Datasets (D).Data_Size, E);
+               Layout.Datasets (D).Data_Size,
+               Layout.Datasets (D).N_Attrs, WAttrs,
+               Layout.Datasets (D).Attr_Idx, E);
             if E /= None then
                Error := E;
                return;

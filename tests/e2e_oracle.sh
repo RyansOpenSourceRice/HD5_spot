@@ -2,7 +2,7 @@
 # Copyright 2026 Ryan
 # SPDX-License-Identifier: Apache-2.0
 #
-# End-to-end oracle for hd5_spot v0.7.0: build fixtures with h5import
+# End-to-end oracle for hd5_spot v0.8.0: build fixtures with h5import
 # and h5py, then check list_group / read_dataset / list_attrs /
 # read_attr against h5ls / h5dump.
 # Needs: h5import h5dump h5ls alr gprbuild gcc-able toolchain,
@@ -293,6 +293,52 @@ sub" ] &&
     ok "h5py reads multi file"
   else
     no "h5py reads multi file"
+  fi
+
+  # 7b. attribute writes (creation-time scalar values on root,
+  #     group, and dataset). Ada and C producers must agree
+  #     byte-for-byte; h5dump/h5py and our reader must agree.
+  "$BIN/write_attrs" "$TMP/at_ada.h5" || {
+    no "write_attrs runs"
+  }
+  if "$BIN/e2e_c_write_attrs" "$TMP/at_c.h5"; then
+    ok "c attr write runs"
+  else
+    no "c attr write runs"
+  fi
+  if cmp -s "$TMP/at_ada.h5" "$TMP/at_c.h5"; then
+    ok "ada/c attr files identical"
+  else
+    no "ada/c attr files identical"
+  fi
+  if h5dump -A "$TMP/at_ada.h5" | grep -q 'ATTRIBUTE "version"' &&
+     h5dump -A "$TMP/at_ada.h5" | grep -q 'ATTRIBUTE "level"' &&
+     h5dump -A "$TMP/at_ada.h5" | grep -q 'ATTRIBUTE "scale"' &&
+     h5dump -A "$TMP/at_ada.h5" | grep -q '(0): 1.5'; then
+    ok "h5dump reads attributes"
+  else
+    no "h5dump reads attributes"
+  fi
+  if [ "$("$BIN/list_attrs" "$TMP/at_ada.h5" /)" = "version" ] &&
+     [ "$("$BIN/list_attrs" "$TMP/at_ada.h5" grp)" = "level" ] &&
+     [ "$("$BIN/list_attrs" "$TMP/at_ada.h5" grp/dset)" = "scale" ]; then
+    ok "attr names list"
+  else
+    no "attr names list"
+  fi
+  if [ "$("$BIN/read_attr" "$TMP/at_ada.h5" grp/dset scale |
+          od -An -tu1 | tr -s ' ')" = " 0 0 0 0 0 0 248 63" ] &&
+     [ "$("$BIN/read_attr" "$TMP/at_ada.h5" / version |
+          od -An -tu1 | tr -s ' ')" = " 7 0 0 0" ]; then
+    ok "attr values match"
+  else
+    no "attr values match"
+  fi
+  python3 -c "import h5py; f=h5py.File('$TMP/at_ada.h5','r'); assert f.attrs['version']==7; assert f['grp'].attrs['level']==3; assert abs(f['grp/dset'].attrs['scale']-1.5)<1e-12"
+  if [ $? -eq 0 ]; then
+    ok "h5py reads attributes"
+  else
+    no "h5py reads attributes"
   fi
 else
   echo "skip: python3 absent, write oracle skipped"

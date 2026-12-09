@@ -18,6 +18,12 @@ procedure Write_Multi is
    Error : Error_Kind;
    Groups : Hd5_Spot.Groups.Group_Name_Array;
    Data  : Hd5_Spot.Groups.Dataset_Spec_Array;
+   Attrs : Hd5_Spot.Groups.Attr_Spec_Array :=
+     [others =>
+        (Target_Len => 0, Target => [others => ' '],
+         Name_Len => 0, Name => [others => ' '],
+         D_Class => 0, D_Flags => 0, D_Size => 0,
+         Data => [others => 0])];
    D1 : Byte_Buffer (1 .. 96) := [others => 0];
    D2 : Byte_Buffer (1 .. 96) := [others => 0];
    D3 : Byte_Buffer (1 .. 64) := [others => 0];
@@ -100,7 +106,7 @@ begin
       D_Class => Class_Floating, D_Flags => 16#20#, D_Size => 8,
       Data_Addr => D3'Address, Data_Len => 64);
    Hd5_Spot.Groups.Create_Multi_File
-     (Argument (1), 2, Groups, 3, Data, Error);
+     (Argument (1), 2, Groups, 3, Data, 0, Attrs, Error);
    if Error /= None then
       Put_Line (Standard_Error, "write_multi failed: " & Error'Image);
       Set_Exit_Status (Failure);

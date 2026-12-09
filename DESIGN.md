@@ -231,6 +231,50 @@ of corrupt files. Bounds (8 groups, 8 datasets, 256-byte paths,
 spec-unbounded structures for proof and streaming; over-cap
 shapes stay Unsupported.
 
+## Why attributes are creation-time only (v0.8.0)
+
+HDF5 stores attributes as object-header messages (0x000C). A small
+set lives inline in the object's own header; when it does not fit,
+the header grows through continuation messages (0x0010) pointing at
+more header blocks; a large set switches to dense storage (fractal
+heap plus a B-tree). The reader already covers the first two forms
+(it follows and normalizes continuations) and refuses dense storage
+honestly. The writer implements the first form only.
+
+The writer is single-shot: every file is created from scratch, and
+there is no free-space manager. Appending an attribute to an
+existing object is therefore not a byte append but an allocation
+problem (find or extend a header block, rewrite addresses, update
+free space), which the v0.8.0 milestone deliberately leaves out.
+That gap is listed in ROADMAP.md as the next attribute milestone.
+
+The inline subset is bounded so one object header never needs a
+continuation: at most 8 attributes per object, names of 1..255
+bytes, scalar values of at most 64 bytes, one message at most
+1 KiB, one header image at most 4 KiB. The planner resolves each
+target after the group/dataset tables are sorted (root is group 1),
+rejects unknown targets and duplicate names, and adds each
+message's encoded size to the owning header. Address assignment
+then uses those sizes, so every later header, heap, and value
+address shifts consistently.
+
+Message layout mirrors the reference stack byte for byte (verified
+against h5py/libhdf5 output): version 1, name size including the
+NUL terminator, datatype, scalar dataspace, value, with each field
+padded to 8 and the stored message size including that padding. The
+datatype reuses the dataset encoder's 16-byte integer / 24-byte
+float encoding, which h5dump and h5py already accept for datasets.
+Ada and C producers run the same planner and emit identical files
+(`tests/compat.sh`).
+
+The new proof obligations are kept small the same way as the
+planner: `Attribute_Message_Size` and `Same_Name` are total
+functions that clamp their inputs (the encoder validates
+separately), and `Place_Multi_Attrs` re-checks resolved table
+indices before indexing the attribute rows. A cold gate run after
+v0.8.0: flow 299 checks, Silver 1,951 checks, zero unproved, peak
+engine RSS 1.2 GiB.
+
 ## Why the proof gate bounds unrolling and splits the planner
 
 The first v0.7.0 Silver run took the machine down: a single

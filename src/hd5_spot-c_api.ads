@@ -134,6 +134,29 @@ package Hd5_Spot.C_API is
       Ndatasets : size_t) return int;
    pragma Export (C, Hd5_Write_Multi_File, "hd5_write_multi_file");
 
+   --  One scalar attribute for hd5_write_multi_file_attrs. Target
+   --  names the object: "" is the root, otherwise a group or dataset
+   --  path. Value points at dtype_size little-endian bytes.
+   type C_Attr_In is record
+      Target      : Interfaces.C.Strings.chars_ptr;
+      Name        : Interfaces.C.Strings.chars_ptr;
+      Dtype_Class : int;
+      Dtype_Size  : int;
+      Value       : System.Address;
+   end record;
+   pragma Convention (C, C_Attr_In);
+
+   function Hd5_Write_Multi_File_Attrs
+     (File      : Interfaces.C.Strings.chars_ptr;
+      Groups    : System.Address;
+      Ngroups   : size_t;
+      Datasets  : System.Address;
+      Ndatasets : size_t;
+      Attrs     : System.Address;
+      Nattrs    : size_t) return int;
+   pragma Export
+     (C, Hd5_Write_Multi_File_Attrs, "hd5_write_multi_file_attrs");
+
    --  Create a new file with one contiguous dataset: v2 superblock,
    --  root group with one link (Name, no slashes), then Len value
    --  bytes streamed from Data. Dims holds Rank current sizes;

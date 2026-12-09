@@ -536,6 +536,393 @@ package body Hd5_Spot.Writer is
       Error := None;
    end Encode_Dataset_Header;
 
+   function Attribute_Message_Size (A : Attr_In) return Natural
+   is
+      --  Total function: clamp the lengths the encoder validates
+      --  separately, so size callers never carry proof obligations
+      --  about input fields they do not use yet.
+      Name_Len : constant Natural :=
+        Natural'Min (A.Name_Len, Max_Write_Attr_Name - 1);
+      NS   : constant Natural := Name_Len + 1;
+      TS   : constant Natural :=
+        (if A.D_Class = Class_Floating then 24 else 16);
+      DS   : constant Natural :=
+        Natural'Min (A.D_Size, Max_Write_Attr_Data);
+      Blen : constant Natural := 8 + Pad8 (NS) + Pad8 (TS) + 8 + DS;
+   begin
+      return 8 + Pad8 (Blen);
+   end Attribute_Message_Size;
+
+   procedure Encode_Attribute_Messages
+     (Buf     : in out Byte_Buffer;
+      Last    : in out Natural;
+      N_Attrs : Natural;
+      Attrs   : Attr_In_Array;
+      Idx     : Attr_Index_Array;
+      Error   : out Error_Kind)
+   is
+      Image : Byte_Buffer (1 .. Buffer_Index (Max_Write_Attr_Msg)) :=
+        [others => 0];
+      E     : Error_Kind;
+   begin
+      Error := Bad_Layout;
+      if N_Attrs > Max_Attrs_Per_Object then
+         return;
+      end if;
+      for C in 1 .. N_Attrs loop
+         if Idx (C) not in 1 .. Max_Write_Attrs then
+            return;
+         end if;
+         declare
+            A  : Attr_In renames Attrs (Idx (C));
+            NS : Natural;
+            TS : Natural;
+            TL : Natural;
+            SL : Natural;
+            DL : Natural;
+            BL : Natural;
+         begin
+            if A.Name_Len not in 1 .. Max_Write_Attr_Name - 1
+              or else A.D_Size not in 1 .. Max_Write_Attr_Data
+              or else A.Data_Len /= A.D_Size
+            then
+               return;
+            end if;
+            Error := Unsupported;
+            if A.D_Class = Class_Floating then
+               if A.D_Size not in 4 | 8
+                 or else A.D_Flags /= Order_Float_LE
+               then
+                  return;
+               end if;
+            elsif A.D_Class = Class_Fixed_Point then
+               if A.D_Size not in 1 | 2 | 4 | 8
+                 or else (A.D_Flags /= Order_Signed_LE
+                          and then A.D_Flags /= Order_Unsigned_LE)
+               then
+                  return;
+               end if;
+            else
+               return;
+            end if;
+
+            for B in 1 .. A.Name_Len loop
+               if A.Name (B) = 0 then
+                  Error := Bad_Layout;
+                  return;
+               end if;
+            end loop;
+
+            NS := A.Name_Len + 1;
+            TS := (if A.D_Class = Class_Floating then 24 else 16);
+            DL := 8 + Pad8 (NS) + Pad8 (TS) + 8 + A.D_Size;
+            BL := Pad8 (DL);
+            if BL > Max_Write_Attr_Msg then
+               return;
+            end if;
+
+            --  Version-1 body: fixed fields, padded name (NUL
+            --  included), datatype, scalar dataspace, value.
+            Image (1) := 1;
+            Image (2) := 0;
+            Put_U16_LE (Image, 3, Unsigned_16 (NS));
+            Put_U16_LE (Image, 5, Unsigned_16 (TS));
+            Put_U16_LE (Image, 7, 8);
+            for B in 1 .. A.Name_Len loop
+               Image (Buffer_Index (9 + (B - 1))) := A.Name (B);
+            end loop;
+            Image (Buffer_Index (9 + A.Name_Len)) := 0;
+
+            TL := 9 + Pad8 (NS);
+            Image (Buffer_Index (TL)) := 16#10# or A.D_Class;
+            Image (Buffer_Index (TL + 1)) := A.D_Flags;
+            Put_U32_LE
+              (Image, Buffer_Index (TL + 4), Unsigned_32 (A.D_Size));
+            if A.D_Class = Class_Floating then
+               Put_U16_LE
+                 (Image, Buffer_Index (TL + 2),
+                  Unsigned_16 (A.D_Size * 8 - 1));
+               Put_U16_LE
+                 (Image, Buffer_Index (TL + 10),
+                  Unsigned_16 (A.D_Size * 8));
+               if A.D_Size = 8 then
+                  Image (Buffer_Index (TL + 12)) := 52;
+                  Image (Buffer_Index (TL + 13)) := 11;
+                  Image (Buffer_Index (TL + 15)) := 52;
+                  Put_U32_LE (Image, Buffer_Index (TL + 16), 1023);
+               else
+                  Image (Buffer_Index (TL + 12)) := 23;
+                  Image (Buffer_Index (TL + 13)) := 8;
+                  Image (Buffer_Index (TL + 15)) := 23;
+                  Put_U32_LE (Image, Buffer_Index (TL + 16), 127);
+               end if;
+            else
+               Put_U16_LE
+                 (Image, Buffer_Index (TL + 10),
+                  Unsigned_16 (A.D_Size * 8));
+            end if;
+
+            SL := TL + Pad8 (TS);
+            Image (Buffer_Index (SL)) := 1;
+            Image (Buffer_Index (SL + 1)) := 0;
+            Image (Buffer_Index (SL + 2)) := 0;
+
+            for B in 1 .. A.Data_Len loop
+               Image (Buffer_Index (SL + 8 + (B - 1))) := A.Data (B);
+            end loop;
+
+            Emit_Message (Buf, Last, Msg_Attribute, Image, BL, E);
+            if E /= None then
+               Error := E;
+               return;
+            end if;
+            Error := None;
+         end;
+      end loop;
+      Error := None;
+   end Encode_Attribute_Messages;
+
+   procedure Encode_Group_Header_Attrs
+     (Buf        : in out Byte_Buffer;
+      Last       : in out Natural;
+      Btree_Addr : File_Offset;
+      Heap_Addr  : File_Offset;
+      N_Attrs    : Natural;
+      Attrs      : Attr_In_Array;
+      Idx        : Attr_Index_Array;
+      Error      : out Error_Kind)
+   is
+      Attr_Total : Natural := 0;
+      Total      : Natural;
+      Start      : Natural;
+      E          : Error_Kind;
+   begin
+      Error := Unsupported;
+      if N_Attrs > Max_Attrs_Per_Object then
+         return;
+      end if;
+      for C in 1 .. N_Attrs loop
+         pragma Loop_Invariant (Attr_Total <= Max_Write_Header - 40);
+         if Idx (C) not in 1 .. Max_Write_Attrs then
+            Error := Bad_Layout;
+            return;
+         end if;
+         Attr_Total := Attr_Total + Attribute_Message_Size (Attrs (Idx (C)));
+         if Attr_Total > Max_Write_Header - 40 then
+            return;
+         end if;
+      end loop;
+      Total := 40 + Attr_Total;
+      Error := No_Space;
+      if Total > Buf'Length or else Last > Buf'Last - Total then
+         return;
+      end if;
+      if Last + 1 < Buf'First then
+         Error := Bad_Offset;
+         return;
+      end if;
+      Start := Last + 1;
+      for I in 0 .. Total - 1 loop
+         Buf (Buffer_Index (Start + I)) := 0;
+      end loop;
+      Buf (Buffer_Index (Start)) := 1;
+      Put_U16_LE
+        (Buf, Buffer_Index (Start + 2), Unsigned_16 (1 + N_Attrs));
+      Put_U32_LE (Buf, Buffer_Index (Start + 4), 1);
+      Put_U32_LE
+        (Buf, Buffer_Index (Start + 8), Unsigned_32 (Total - 16));
+      Put_U16_LE (Buf, Buffer_Index (Start + 16), Msg_Symbol_Table);
+      Put_U16_LE (Buf, Buffer_Index (Start + 18), 16);
+      Put_Offset_LE
+        (Buf, Buffer_Index (Start + 24), Btree_Addr, Write_Offset_Size);
+      Put_Offset_LE
+        (Buf, Buffer_Index (Start + 32), Heap_Addr, Write_Offset_Size);
+      Last := Start + 39;
+      Encode_Attribute_Messages (Buf, Last, N_Attrs, Attrs, Idx, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if Last /= Start + Total - 1 then
+         Error := Bad_Layout;
+         return;
+      end if;
+      Error := None;
+   end Encode_Group_Header_Attrs;
+
+   procedure Encode_Dataset_Header_Attrs
+     (Buf       : in out Byte_Buffer;
+      Last      : in out Natural;
+      Rank      : Natural;
+      Dims      : Dim_Array;
+      D_Class   : Unsigned_8;
+      D_Flags   : Unsigned_8;
+      D_Size    : Natural;
+      Data_Addr : File_Offset;
+      Data_Size : Unsigned_64;
+      N_Attrs   : Natural;
+      Attrs     : Attr_In_Array;
+      Idx       : Attr_Index_Array;
+      Error     : out Error_Kind)
+   is
+      Space : Byte_Buffer (1 .. 8 + 8 * Max_Dims) := [others => 0];
+      Ts    : Natural;
+      Ds    : Natural;
+      Base  : Natural;
+      Attr_Total : Natural := 0;
+      Total : Natural;
+      E     : Error_Kind;
+   begin
+      Error := Bad_Layout;
+      if Rank not in 1 .. Max_Dims then
+         return;
+      end if;
+      if N_Attrs > Max_Attrs_Per_Object then
+         return;
+      end if;
+      for D in 1 .. Max_Dims loop
+         exit when D > Rank;
+         if Dims (D) = 0 then
+            return;
+         end if;
+      end loop;
+
+      Error := Unsupported;
+      if D_Class /= Class_Fixed_Point
+        and then D_Class /= Class_Floating
+      then
+         return;
+      end if;
+      if D_Class = Class_Floating then
+         if D_Size /= 4 and then D_Size /= 8 then
+            return;
+         end if;
+         if D_Flags /= Order_Float_LE then
+            return;
+         end if;
+         Ts := 24;
+      else
+         if D_Size not in 1 | 2 | 4 | 8 then
+            return;
+         end if;
+         if D_Flags /= Order_Signed_LE
+           and then D_Flags /= Order_Unsigned_LE
+         then
+            return;
+         end if;
+         Ts := 16;
+      end if;
+
+      Ds := 8 + Rank * 8;
+      Base := 16 + (8 + Ds) + (8 + Ts) + (8 + 24);
+      for C in 1 .. N_Attrs loop
+         pragma Loop_Invariant (Attr_Total <= Max_Write_Header - 40);
+         if Idx (C) not in 1 .. Max_Write_Attrs then
+            Error := Bad_Layout;
+            return;
+         end if;
+         Attr_Total := Attr_Total + Attribute_Message_Size (Attrs (Idx (C)));
+         if Attr_Total > Max_Write_Header - Base then
+            return;
+         end if;
+      end loop;
+      Total := Base + Attr_Total;
+      if Total > 4_096 then
+         Error := Unsupported;
+         return;
+      end if;
+
+      Error := No_Space;
+      if Total > Buf'Length or else Last > Buf'Last - Total then
+         return;
+      end if;
+      if Last + 1 < Buf'First then
+         Error := Bad_Offset;
+         return;
+      end if;
+
+      declare
+         Start : constant Natural := Last + 1;
+      begin
+         for I in 0 .. 15 loop
+            Buf (Buffer_Index (Start + I)) := 0;
+         end loop;
+         Buf (Buffer_Index (Start)) := 1;
+         Put_U16_LE
+           (Buf, Buffer_Index (Start + 2), Unsigned_16 (3 + N_Attrs));
+         Put_U32_LE (Buf, Buffer_Index (Start + 4), 1);
+         Put_U32_LE
+           (Buf, Buffer_Index (Start + 8), Unsigned_32 (Total - 16));
+         Last := Start + 15;
+      end;
+
+      Space (1) := 1;
+      Space (2) := Unsigned_8 (Rank);
+      for D in 1 .. Rank loop
+         Put_Offset_LE
+           (Space, Buffer_Index (9 + (D - 1) * 8),
+            Dims (D), Write_Length_Size);
+      end loop;
+      Emit_Message (Buf, Last, Msg_Dataspace, Space (1 .. Ds), Ds, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+
+      declare
+         Field : Byte_Buffer (1 .. 24) := [others => 0];
+         Blen  : constant Natural :=
+           (if D_Class = Class_Floating then 24 else 16);
+      begin
+         Field (1) := 16#10# or D_Class;
+         Field (2) := D_Flags;
+         Put_U32_LE (Field, 5, Unsigned_32 (D_Size));
+         if D_Class = Class_Floating then
+            Put_U16_LE (Field, 3, Unsigned_16 (D_Size * 8 - 1));
+            Put_U16_LE (Field, 11, Unsigned_16 (D_Size * 8));
+            if D_Size = 8 then
+               Field (13) := 52;
+               Field (14) := 11;
+               Field (16) := 52;
+               Put_U32_LE (Field, 17, 1023);
+            else
+               Field (13) := 23;
+               Field (14) := 8;
+               Field (16) := 23;
+               Put_U32_LE (Field, 17, 127);
+            end if;
+         else
+            Put_U16_LE (Field, 11, Unsigned_16 (D_Size * 8));
+         end if;
+         Emit_Message (Buf, Last, Msg_Datatype, Field, Blen, E);
+         if E /= None then
+            Error := E;
+            return;
+         end if;
+      end;
+
+      declare
+         Field : Byte_Buffer (1 .. 24) := [others => 0];
+      begin
+         Field (1) := 3;
+         Field (2) := Layout_Contiguous;
+         Put_Offset_LE (Field, 3, Data_Addr, Write_Offset_Size);
+         Put_Offset_LE (Field, 11, Data_Size, Write_Length_Size);
+         Emit_Message (Buf, Last, Msg_Data_Layout, Field, 24, E);
+         if E /= None then
+            Error := E;
+            return;
+         end if;
+      end;
+
+      Encode_Attribute_Messages (Buf, Last, N_Attrs, Attrs, Idx, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Error := None;
+   end Encode_Dataset_Header_Attrs;
+
    function Valid_Path_Bytes (T : Path_Bytes; L : Natural) return Boolean
    with
      Pre => L <= Max_Write_Path;
@@ -766,6 +1153,17 @@ package body Hd5_Spot.Writer is
      array (1 .. Max_Write_Groups) of Seg_Length;
    type Node_Size_Array is
      array (1 .. Max_Write_Datasets) of Node_Size;
+   subtype Attr_Count is Natural range 0 .. Max_Attrs_Per_Object;
+   type Attr_Row_Array_G is
+     array (1 .. Max_Write_Groups) of Attr_Index_Array;
+   type Attr_Row_Array_D is
+     array (1 .. Max_Write_Datasets) of Attr_Index_Array;
+   type Attr_Count_Array_G is
+     array (1 .. Max_Write_Groups) of Attr_Count;
+   type Attr_Count_Array_D is
+     array (1 .. Max_Write_Datasets) of Attr_Count;
+   type Group_Header_Array is
+     array (1 .. Max_Write_Groups) of Node_Size;
 
    type Multi_Plan_State is record
       GTab   : Plan_Group_Array;
@@ -779,8 +1177,30 @@ package body Hd5_Spot.Writer is
       CIdx   : Child_Index_Row_Array;
       SegL   : Seg_Length_Array;
       HdrN   : Node_Size_Array;
+      GrpHdrN : Group_Header_Array;
+      AGIdx  : Attr_Row_Array_G;
+      AGCount : Attr_Count_Array_G;
+      ADIdx  : Attr_Row_Array_D;
+      ADCount : Attr_Count_Array_D;
       Layout : Multi_Layout;
    end record;
+
+   --  Compare two attribute names for duplicate detection.
+   function Same_Name (X : Attr_In; Y : Attr_In) return Boolean is
+      N : constant Natural :=
+        Natural'Min (X.Name_Len, Max_Write_Attr_Name);
+   begin
+      if X.Name_Len /= Y.Name_Len or else N = 0 then
+         return False;
+      end if;
+      for B in 1 .. N loop
+         if X.Name (B) /= Y.Name (B) then
+            return False;
+         end if;
+      end loop;
+      return True;
+   end Same_Name;
+
 
    --  Validate the request: bounded counts, well-formed paths, unique
    --  names, dataset kind/size/length agreement. Nothing is built.
@@ -1397,6 +1817,9 @@ package body Hd5_Spot.Writer is
             S.SegL (G) := Seg;
          end;
       end loop;
+      for G in 1 .. S.NG loop
+         S.GrpHdrN (G) := 40;
+      end loop;
       for D in 1 .. S.Num_D loop
          declare
             Ds : constant Natural := 8 + S.DTab (D).Rank * 8;
@@ -1417,6 +1840,166 @@ package body Hd5_Spot.Writer is
 
    --  Assign every address: group headers, B-trees, SNODs, heaps,
    --  dataset headers, then back-to-back values.
+   --  Resolve every requested attribute to a target object, reject
+   --  duplicates and over-cap sets, and grow each object's header
+   --  size by its attribute messages. Creation-time placement only;
+   --  there is no free-space or append path yet.
+   procedure Place_Multi_Attrs
+     (S       : in out Multi_Plan_State;
+      N_Attrs : Natural;
+      Attrs   : Attr_In_Array;
+      Ok      : out Boolean;
+      Error   : out Error_Kind)
+   with
+     Pre => N_Attrs <= Max_Write_Attrs;
+
+   procedure Place_Multi_Attrs
+     (S       : in out Multi_Plan_State;
+      N_Attrs : Natural;
+      Attrs   : Attr_In_Array;
+      Ok      : out Boolean;
+      Error   : out Error_Kind)
+   is
+      GI  : Natural;
+      DI  : Natural;
+      Msg : Natural;
+   begin
+      Ok := False;
+      Error := Bad_Layout;
+      for G in 1 .. Max_Write_Groups loop
+         S.AGCount (G) := 0;
+         S.AGIdx (G) := [others => 0];
+      end loop;
+      for D in 1 .. Max_Write_Datasets loop
+         S.ADCount (D) := 0;
+         S.ADIdx (D) := [others => 0];
+      end loop;
+
+      for A in 1 .. N_Attrs loop
+         declare
+            Attr : Attr_In renames Attrs (A);
+         begin
+            if Attr.Name_Len not in 1 .. Max_Write_Attr_Name - 1
+              or else Attr.Target_Len > Max_Write_Path
+              or else Attr.Data_Len /= Attr.D_Size
+              or else Attr.D_Size not in 1 .. Max_Write_Attr_Data
+            then
+               return;
+            end if;
+            for B in 1 .. Attr.Name_Len loop
+               if Attr.Name (B) = 0 then
+                  return;
+               end if;
+            end loop;
+            for B in 1 .. Attr.Target_Len loop
+               if Attr.Target (B) = 0 then
+                  return;
+               end if;
+            end loop;
+            Error := Unsupported;
+            if Attr.D_Class = Class_Floating then
+               if Attr.D_Size not in 4 | 8
+                 or else Attr.D_Flags /= Order_Float_LE
+               then
+                  return;
+               end if;
+            elsif Attr.D_Class = Class_Fixed_Point then
+               if Attr.D_Size not in 1 | 2 | 4 | 8
+                 or else (Attr.D_Flags /= Order_Signed_LE
+                          and then Attr.D_Flags /= Order_Unsigned_LE)
+               then
+                  return;
+               end if;
+            else
+               return;
+            end if;
+            Msg := Attribute_Message_Size (Attr);
+            if Msg > Max_Write_Attr_Msg then
+               return;
+            end if;
+
+            Error := Bad_Layout;
+            GI := 0;
+            DI := 0;
+            if Attr.Target_Len = 0 then
+               --  Root is group 1 after the name-order sort.
+               GI := 1;
+            else
+               for K in 1 .. S.NG loop
+                  if Path_Equal (S.GTab (K).Text, S.GTab (K).Len,
+                                 Attr.Target, Attr.Target_Len)
+                  then
+                     GI := K;
+                  end if;
+               end loop;
+               if GI = 0 then
+                  for K in 1 .. S.Num_D loop
+                     if Path_Equal (S.DTab (K).Path,
+                                    S.DTab (K).Path_Len,
+                                    Attr.Target, Attr.Target_Len)
+                     then
+                        DI := K;
+                     end if;
+                  end loop;
+               end if;
+               if GI = 0 and then DI = 0 then
+                  return;
+               end if;
+            end if;
+
+            if GI /= 0 then
+               if GI not in 1 .. S.NG then
+                  return;
+               end if;
+               for C in 1 .. S.AGCount (GI) loop
+                  if S.AGIdx (GI) (C) not in 1 .. Max_Write_Attrs then
+                     return;
+                  end if;
+                  if Same_Name (Attrs (S.AGIdx (GI) (C)), Attr) then
+                     return;
+                  end if;
+               end loop;
+               if S.AGCount (GI) = Max_Attrs_Per_Object then
+                  Error := Unsupported;
+                  return;
+               end if;
+               if S.GrpHdrN (GI) > Max_Write_Header - Msg then
+                  Error := Unsupported;
+                  return;
+               end if;
+               S.AGCount (GI) := S.AGCount (GI) + 1;
+               S.AGIdx (GI) (S.AGCount (GI)) := A;
+               S.GrpHdrN (GI) := S.GrpHdrN (GI) + Msg;
+            else
+               if DI not in 1 .. S.Num_D then
+                  return;
+               end if;
+               for C in 1 .. S.ADCount (DI) loop
+                  if S.ADIdx (DI) (C) not in 1 .. Max_Write_Attrs then
+                     return;
+                  end if;
+                  if Same_Name (Attrs (S.ADIdx (DI) (C)), Attr) then
+                     return;
+                  end if;
+               end loop;
+               if S.ADCount (DI) = Max_Attrs_Per_Object then
+                  Error := Unsupported;
+                  return;
+               end if;
+               if S.HdrN (DI) > Max_Write_Header - Msg then
+                  Error := Unsupported;
+                  return;
+               end if;
+               S.ADCount (DI) := S.ADCount (DI) + 1;
+               S.ADIdx (DI) (S.ADCount (DI)) := A;
+               S.HdrN (DI) := S.HdrN (DI) + Msg;
+            end if;
+         end;
+      end loop;
+      Ok := True;
+      Error := None;
+   end Place_Multi_Attrs;
+
    procedure Assign_Multi_Addresses
      (S     : in out Multi_Plan_State;
       Ok    : out Boolean;
@@ -1433,11 +2016,11 @@ package body Hd5_Spot.Writer is
       Error := Bad_Layout;
       for G in 1 .. S.NG loop
          S.Layout.Groups (G).Header_Addr := Cur;
-         if Cur > Unsigned_64'Last - 40 then
+         if Cur > Unsigned_64'Last - Unsigned_64 (S.GrpHdrN (G)) then
             Error := Bad_Offset;
             return;
          end if;
-         Cur := Cur + 40;
+         Cur := Cur + Unsigned_64 (S.GrpHdrN (G));
          S.Layout.Groups (G).Btree_Addr := Cur;
          if Cur > Unsigned_64'Last - Unsigned_64 (Btree_1_Size) then
             Error := Bad_Offset;
@@ -1464,6 +2047,8 @@ package body Hd5_Spot.Writer is
          end if;
          Cur := Cur + Unsigned_64 (S.SegL (G));
          S.Layout.Groups (G).N_Links := S.Cnt (G);
+         S.Layout.Groups (G).N_Attrs := S.AGCount (G);
+         S.Layout.Groups (G).Attr_Idx := S.AGIdx (G);
       end loop;
       for D in 1 .. S.Num_D loop
          S.Layout.Datasets (D).Path_Len := S.DTab (D).Path_Len;
@@ -1476,6 +2061,8 @@ package body Hd5_Spot.Writer is
          end if;
          Cur := Cur + Unsigned_64 (S.HdrN (D));
          S.Layout.Datasets (D).Data_Size := S.DTab (D).Data_Len;
+         S.Layout.Datasets (D).N_Attrs := S.ADCount (D);
+         S.Layout.Datasets (D).Attr_Idx := S.ADIdx (D);
       end loop;
       S.Layout.Meta_End := Cur;
       if S.Layout.Meta_End > Unsigned_64 (Max_Write_Meta) then
@@ -1568,6 +2155,8 @@ package body Hd5_Spot.Writer is
       Group_Paths : Group_In_Array;
       N_Datasets  : Natural;
       Datasets    : Dataset_In_Array;
+      N_Attrs     : Natural;
+      Attrs       : Attr_In_Array;
       Layout      : out Multi_Layout;
       Error       : out Error_Kind)
    is
@@ -1586,6 +2175,11 @@ package body Hd5_Spot.Writer is
          CIdx   => [others => [others => 0]],
          SegL   => [others => 0],
          HdrN   => [others => 0],
+         GrpHdrN => [others => 0],
+         AGIdx  => [others => [others => 0]],
+         AGCount => [others => 0],
+         ADIdx  => [others => [others => 0]],
+         ADCount => [others => 0],
          Layout =>
            (N_Groups   => 0,
             Groups     => [others =>
@@ -1600,12 +2194,15 @@ package body Hd5_Spot.Writer is
                                            Child_Addr => 0,
                                            Is_Group => False,
                                            Child_Btree => 0,
-                                           Child_Heap => 0)])],
+                                           Child_Heap => 0)],
+                              N_Attrs => 0,
+                              Attr_Idx => [others => 0])],
             N_Datasets => 0,
             Datasets   => [others =>
                              (Path_Len => 0, Path => [others => 0],
                               Header_Addr => 0, Header_Size => 0,
-                              Data_Addr => 0, Data_Size => 0)],
+                              Data_Addr => 0, Data_Size => 0,
+                              N_Attrs => 0, Attr_Idx => [others => 0])],
             Eof_At     => 0,
             Meta_End   => 0));
       Ok : Boolean;
@@ -1613,6 +2210,7 @@ package body Hd5_Spot.Writer is
       Error := Bad_Layout;
       if N_Groups > Max_Write_Groups
         or else N_Datasets > Max_Write_Datasets
+        or else N_Attrs > Max_Write_Attrs
       then
          Layout := S.Layout;
          Error := Unsupported;
@@ -1648,6 +2246,12 @@ package body Hd5_Spot.Writer is
       end if;
 
       Size_Multi_Objects (S, Ok, Error);
+      if not Ok then
+         Layout := S.Layout;
+         return;
+      end if;
+
+      Place_Multi_Attrs (S, N_Attrs, Attrs, Ok, Error);
       if not Ok then
          Layout := S.Layout;
          return;

@@ -100,6 +100,29 @@ int hd5_write_multi_file(const char *file,
                          const struct hd5_dataset_spec *datasets,
                          size_t ndatasets);
 
+/* One scalar attribute created with the file (H5Acreate/H5Awrite
+ * equivalent, creation-time only). target names the object: "" is the
+ * root, otherwise a group or dataset path. name is 1..255 bytes;
+ * dtype_class is 0 (signed int), 1 (float), 2 (unsigned int);
+ * dtype_size is int 1/2/4/8 or float 4/8; value points at
+ * dtype_size little-endian bytes. At most 8 attributes per object and
+ * 64 per file; names above 255 bytes, values above 64 bytes, dense
+ * storage, and in-place append report HD5_UNSUPPORTED. */
+struct hd5_attr_spec {
+  const char *target;
+  const char *name;
+  int dtype_class;
+  int dtype_size;
+  const void *value;
+};
+
+int hd5_write_multi_file_attrs(const char *file,
+                               const char *const *groups, size_t ngroups,
+                               const struct hd5_dataset_spec *datasets,
+                               size_t ndatasets,
+                               const struct hd5_attr_spec *attrs,
+                               size_t nattrs);
+
 /* Create a new file with one contiguous dataset: v2 superblock, root
  * group with one link (name, no slashes), then len value bytes
  * streamed from data. dims holds rank current sizes; dtype_class is

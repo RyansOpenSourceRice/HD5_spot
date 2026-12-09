@@ -1,4 +1,4 @@
-# SPECIFICATION — hd5_spot v0.7.0
+# SPECIFICATION — hd5_spot v0.8.0
 
 Authoritative behavioral contract. `DESIGN.md` explains why; this file says what.
 `ROADMAP.md` records what is planned. Change the behavior → update this file
@@ -6,8 +6,9 @@ and `CHANGELOG.md` in the same change.
 
 ## 1. Scope
 
-Multi-dataset nested-group write subset with filtered chunked reads. Root package
-`Hd5_Spot`, crate/GPR `hd5_spot`.
+Multi-dataset nested-group writes with creation-time scalar
+attributes, plus filtered chunked reads. Root package `Hd5_Spot`,
+crate/GPR `hd5_spot`.
 
 - Superblock versions 0 (root via the symbol-table entry's header
   address), 2, 3 (root via the object-header address).
@@ -46,8 +47,8 @@ Multi-dataset nested-group write subset with filtered chunked reads. Root packag
 - C API: `hd5_open`, `hd5_close`, `hd5_read_at`, `hd5_superblock`,
   `hd5_last_error`, `hd5_list_names`, `hd5_list_attrs`,
   `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`,
-  `hd5_write_multi_file`
-  (no new error codes; see rules 15/15a).
+  `hd5_write_multi_file`, `hd5_write_multi_file_attrs`
+  (no new error codes; see rules 15/15a/15b).
 - Writing: one contiguous little-endian integer/float dataset per
   file, at a single root-level link (no slashes). Files carry a
   version-2 superblock (offsets/lengths 8, Jenkins lookup3
@@ -57,7 +58,17 @@ Multi-dataset nested-group write subset with filtered chunked reads. Root packag
   v3). The value streams from the caller buffer in chunks; values
   above 1 MiB report `HD5_NO_SPACE`. Existing files are truncated;
   partial files may remain after `Io_Error`.
-- Out of scope in v0.7.0: non-scalar attributes (arrays),
+- Attributes (v0.8.0): created with the file, scalar little-endian
+  integer/float values, inline in their object's version-1 header
+  (0x000C version-1 messages, padded fields). Targets are the root,
+  a group path, or a dataset path; duplicate names and unknown
+  targets are rejected. Caps: 8 per object, 64 per file, names
+  1..255 bytes, values at most 64 bytes, one message at most 1 KiB,
+  one object header at most 4 KiB. Creation-time only: there is no
+  append/rewrite path and no continuation emission yet.
+- Out of scope in v0.8.0: attributes on existing files (append or
+  rewrite), dense/fractal-heap attribute storage, non-scalar
+  attributes (arrays),
   string/enum/compound/variable-length attribute data,
   dense/fractal-heap attribute storage, object header v2,
   big-endian data, partial-edge/over-cap-chunk/compact/virtual and
@@ -194,6 +205,24 @@ Multi-dataset nested-group write subset with filtered chunked reads. Root packag
    Each value is at most `Max_Read_Chunk` (1 MiB, `HD5_NO_SPACE`
    above) and metadata at most `Max_Write_Meta` (16384,
    Unsupported above).
+15b. Attribute writes (`Writer.Place_Multi_Attrs`,
+   `Encode_Attribute_Messages`, `Groups.Create_Multi_File`,
+   `hd5_write_multi_file_attrs`) create scalar attributes with the
+   file, mirroring the v0.4.0 read subset: message 0x000C version 1
+   (fields padded to 8), fixed-point or floating datatype with the
+   same little-endian/order rules as datasets (int 1/2/4/8, float
+   4/8), scalar dataspace, value bytes inline. A target names the
+   root (length 0), a group path, or a dataset path; unknown
+   targets and duplicate names on one object are `Bad_Layout`.
+   Caps: `Max_Attrs_Per_Object` = 8, `Max_Write_Attrs` = 64 per
+   file, names 1..255 bytes plus NUL, values at most
+   `Max_Write_Attr_Data` = 64 bytes, one message at most
+   `Max_Write_Attr_Msg` = 1024 bytes, one object header at most
+   `Max_Write_Header` = 4096 bytes. Attributes are creation-time
+   only: appending to an existing file, dense/fractal-heap storage,
+   continuation-block emission, and array/string/enum/compound
+   values are `Unsupported` (readers still follow other writers'
+   continuations and refuse dense storage honestly).
 16. The C boundary never propagates an Ada exception. Every wrapper
     catches all exceptions and returns a code; `hd5_last_error` text is
     valid until the next call on the calling thread's sequence. C
@@ -223,8 +252,8 @@ Multi-dataset nested-group write subset with filtered chunked reads. Root packag
 
 `alr build`, `scripts/prove.sh` (flow + Silver under a hard memory
 cap, logs in `proof/logs/`), AUnit suites via `alr test` (Superblock + Streaming +
-Symbol + Attributes + Writer + Chunked: 53 routines on synthetic structures
-plus a temp-file round trip), `gnatprove --mode=silver --level=2`
+Symbol + Attributes + Writer + Chunked: 56 routines on synthetic structures
+plus temp-file round trips), `gnatprove --mode=silver --level=2`
 with zero unproved checks, and the E2E oracle
 (`tests/e2e_oracle.sh`): dataset fixtures generated with `h5import`,
 attribute fixtures with `h5py` (`libver='earliest'`, v1 headers),
