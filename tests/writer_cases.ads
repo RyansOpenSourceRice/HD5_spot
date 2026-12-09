@@ -1,11 +1,11 @@
 --  Copyright 2026 Ryan
 --  SPDX-License-Identifier: Apache-2.0
 --
---  AUnit suite for the writer (v0.5.0 single plus v0.7.0 multi):
---  Jenkins checksum vector, superblock bytes, layout planning,
---  structural encoders (parsed back by the reader units), refusal
---  paths, and temp-file round trips through the full write/read
---  stack.
+--  AUnit suite for the writer: Jenkins checksum vector, superblock
+--  bytes, layout planning, structural encoders (parsed back by the
+--  reader units), refusal paths, and temp-file round trips through
+--  the full write/read stack for contiguous, chunked, filtered,
+--  and attribute-carrying files.
 
 with AUnit.Test_Fixtures;
 with AUnit.Test_Suites; use AUnit.Test_Suites;
@@ -30,6 +30,9 @@ package Writer_Cases is
    procedure Test_Chunk_Plan (T : in out Case_T);
    procedure Test_Chunk_Refusals (T : in out Case_T);
    procedure Test_Chunk_Round_Trip (T : in out Case_T);
+   procedure Test_Filter_Plan (T : in out Case_T);
+   procedure Test_Filter_Refusals (T : in out Case_T);
+   procedure Test_Filter_Round_Trip (T : in out Case_T);
    procedure Test_Attr_Plan (T : in out Case_T);
    procedure Test_Attr_Refusals (T : in out Case_T);
    procedure Test_Attr_Round_Trip (T : in out Case_T);

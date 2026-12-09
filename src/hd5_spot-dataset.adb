@@ -618,8 +618,12 @@ package body Hd5_Spot.Dataset is
          end if;
          C_Size := Get_U32_LE (Buf, P);
          if View.Is_Filtered then
+            --  Stored (post-filter) size may exceed the logical chunk
+            --  when deflate expands incompressible data; libhdf5 keeps
+            --  mask zero and records the larger size, so accept the
+            --  compressBound headroom.
             if C_Size = 0
-              or else Unsigned_64 (C_Size) > Unsigned_64 (Max_Read_Chunk)
+              or else Unsigned_64 (C_Size) > Unsigned_64 (Max_Stored_Chunk)
             then
                return;
             end if;

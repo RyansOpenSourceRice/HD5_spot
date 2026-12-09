@@ -634,7 +634,9 @@ package body Hd5_Spot.C_API is
             Dims => [others => 0], D_Class => 0, D_Flags => 0,
             D_Size => 0, Data_Addr => System.Null_Address,
             Data_Len => 0, Chunk_Rank => 0,
-            Chunk_Dims => [others => 0]);
+            Chunk_Dims => [others => 0],
+            Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+            Chunk_Level => 0);
       end loop;
       for A in A_Array'Range loop
          A_Array (A) :=
@@ -800,6 +802,16 @@ package body Hd5_Spot.C_API is
                   D_Array (D + 1).Chunk_Dims (K) :=
                     Unsigned_64 (DS.Chunk_Dims (K - 1));
                end loop;
+               if DS.Chunk_Filter not in 0 .. 3
+                 or else DS.Chunk_Level < 0
+                 or else DS.Chunk_Level > 9
+               then
+                  Note (Bad_Layout);
+                  return HD5_BAD_LAYOUT;
+               end if;
+               D_Array (D + 1).Chunk_Filter :=
+                 Hd5_Spot.Writer.Filter_Kind'Val (DS.Chunk_Filter);
+               D_Array (D + 1).Chunk_Level := Natural (DS.Chunk_Level);
             end;
          end loop;
          Num_A := Natural (Nattrs);

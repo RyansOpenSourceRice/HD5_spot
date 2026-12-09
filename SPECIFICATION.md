@@ -1,4 +1,4 @@
-# SPECIFICATION — hd5_spot v0.9.0
+# SPECIFICATION — hd5_spot v0.10.0
 
 Authoritative behavioral contract. `DESIGN.md` explains why; this file says what.
 `ROADMAP.md` records what is planned. Change the behavior → update this file
@@ -7,9 +7,9 @@ and `CHANGELOG.md` in the same change.
 ## 1. Scope
 
 Multi-dataset nested-group writes with creation-time scalar
-attributes and single-leaf chunked (unfiltered) datasets, plus
-filtered chunked reads. Root package `Hd5_Spot`, crate/GPR
-`hd5_spot`.
+attributes and single-leaf chunked datasets, unfiltered or
+shuffle/deflate filtered, plus filtered chunked reads. Root package
+`Hd5_Spot`, crate/GPR `hd5_spot`.
 
 - Superblock versions 0 (root via the symbol-table entry's header
   address), 2, 3 (root via the object-header address).
@@ -25,10 +25,12 @@ filtered chunked reads. Root package `Hd5_Spot`, crate/GPR
 - Data layout: contiguous (message versions 3/4) and chunked v3
   (single leaf B-tree v1 node, chunk dims dividing the dataset
   dims exactly, at most 64 chunks, resolved via the chunk map);
-  the writer emits that same unfiltered subset;
+  the writer emits that same subset, unfiltered or with shuffle,
+  deflate, or shuffle+deflate chunks (v0.10.0);
   chunked filters are shuffle (ID 2) and deflate (ID 1) in
   shuffle-then-deflate order (either alone or combined, mask zero,
-  logical chunk at most 1 MiB, decompressed via the C zlib shim);
+  logical chunk at most 1 MiB, stored chunk at most
+  `Max_Stored_Chunk`, decompressed via the C zlib shim);
   partial-edge, over-cap, compact, virtual, and other-filtered
   datasets are Unsupported.
 - Old-style groups: symbol-table message (0x0011), version-1 group
@@ -53,7 +55,8 @@ filtered chunked reads. Root package `Hd5_Spot`, crate/GPR
   (no new error codes; see rules 15/15a/15b).
 - Writing: one contiguous little-endian integer/float dataset per
   file, at a single root-level link (no slashes), or a multi-object
-  file whose datasets are contiguous or chunked (v0.9.0). Files carry a
+  file whose datasets are contiguous or chunked, unfiltered or
+  shuffle/deflate filtered (v0.10.0). Files carry a
   version-2 superblock (offsets/lengths 8, Jenkins lookup3
   checksum), a one-link old-style group (K-sized B-tree and SNOD
   nodes, local heap with one free block), and a version-1 dataset
@@ -69,9 +72,9 @@ filtered chunked reads. Root package `Hd5_Spot`, crate/GPR
   1..255 bytes, values at most 64 bytes, one message at most 1 KiB,
   one object header at most 4 KiB. Creation-time only: there is no
   append/rewrite path and no continuation emission yet.
-- Out of scope in v0.9.0: filtered chunked writes (shuffle/deflate
-  remain read-side only), partial-edge chunks, multi-leaf or deeper
-  chunk B-trees, more than 64 chunks, attributes on existing files
+- Out of scope in v0.10.0: partial-edge chunks, multi-leaf or deeper
+  chunk B-trees, more than 64 chunks, filter pipeline versions other
+  than 1, user-defined filters, attributes on existing files
   (append or rewrite), dense/fractal-heap attribute storage, non-scalar
   attributes (arrays),
   string/enum/compound/variable-length attribute data,
@@ -106,7 +109,10 @@ filtered chunked reads. Root package `Hd5_Spot`, crate/GPR
   value bytes, `Max_Attr_Msg` = 1024 message bytes,
   `Max_Chain_Blocks` = 4 continuation blocks per header,
   `Max_Write_Chunks` = 64 chunks per chunked dataset,
-  `Max_Write_Meta` = 65536 bytes of written metadata.
+  `Max_Write_Meta` = 65536 bytes of written metadata,
+  `Max_Stored_Chunk` = `Max_Read_Chunk` + 4096 bytes (deflate
+  headroom: `compressBound(1 MiB)` is +333 on current zlib and at
+  most +1061 on older versions).
 
 ## 3. Rules
 
@@ -143,17 +149,20 @@ filtered chunked reads. Root package `Hd5_Spot`, crate/GPR
    defined non-overlapping children in sorted order, zero
    terminator; unfiltered chunks require stored size equal to the
    logical `Chunk_Bytes`, filtered chunks store a per-entry
-   `Stored_Size` in `1 .. Max_Read_Chunk` with logical `Chunk_Bytes`
-   capped at `Max_Read_Chunk`; single-chunk unfiltered also via
-   `Parse_Single_Chunk_Node`); partial-edge, over-cap, compact,
-   virtual, and other-filtered datasets are `Unsupported`.
+   `Stored_Size` in `1 .. Max_Stored_Chunk` with logical `Chunk_Bytes`
+   capped at `Max_Read_Chunk`; deflate may store more bytes than the
+   logical chunk while the mask stays zero, mirroring libhdf5; a
+   single-chunk rank-1 node needs only 60 bytes, covered by the
+   64-byte probe; partial-edge, over-cap, compact, virtual, and
+   other-filtered datasets are `Unsupported`.
 8a. Filter pipeline message (0x000B, version 1) carries only shuffle
    (ID 2) and deflate (ID 1) in shuffle-then-deflate order, flags
    0/1, empty or standard names, deflate level 0..9, shuffle size
    equal to the element size. `Parse_Filter_Pipeline` validates the
    whole body; duplicates, bad order, unknown IDs, and non-zero
    masks are `Unsupported`. Decompression (inflate then unshuffle)
-   runs in `Hd5_Spot.Filters` via the C `zlib` shim outside SPARK.
+   and compression (shuffle then deflate) run in `Hd5_Spot.Filters`
+   via the C `zlib` shim outside SPARK.
    `Data_Size` is the exact product `elems * elem_size`; wrap in the
    product is `Unsupported`, and an end past `Unsigned_64'Last` is
    `Bad_Offset`.
@@ -242,16 +251,32 @@ filtered chunked reads. Root package `Hd5_Spot`, crate/GPR
    default v1 chunk B-tree capacity (2K entries, K=32). The node is
    `24 + 64 * (key + 8) + key` bytes with `key = 8 + (Rank+1) * 8`
    (2,096 .. 5,736), entries in row-major order carrying the logical
-   chunk size (unfiltered: stored = logical), zero filter mask,
-   element origins, and back-to-back payload addresses; the trailing
-   right key is the grid's right edge (dataset dims, element size
-   for the last dimension). The caller's value is one logical
-   row-major buffer; the writer scatters rows into each chunk
-   payload. Payload bytes equal the contiguous form byte for byte
-   once gathered. Non-dividing or zero chunk dims and a chunk rank
-   that differs from `Rank` are `Bad_Layout`; over-64 grids,
-   chunks above 1 MiB, and filtered chunk writing are `Unsupported`
-   (filters remain read-side only in v0.9.0).
+   stored size (unfiltered/shuffle: the logical `Chunk_Bytes`),
+   zero filter mask, element origins, and stored-size prefix-sum
+   payload addresses; the trailing right key is the grid's right
+   edge (dataset dims, element size for the last dimension). The
+   caller's value is one logical row-major buffer; the writer
+   scatters rows into each chunk payload. Payload bytes equal the
+   contiguous form byte for byte once gathered. Non-dividing or zero
+   chunk dims, a chunk rank that differs from `Rank`, and a filter
+   on a contiguous dataset are `Bad_Layout`; over-64 grids and
+   chunks above 1 MiB are `Unsupported`.
+15d. Filtered chunk writes (`Writer.Filter_Message_Size`,
+   `Encode_Filter_Pipeline`, `Dataset_In.Chunk_Filter`/`Chunk_Level`,
+   `Groups.Chunk_Value`, `struct hd5_dataset_spec.chunk_filter`/
+   `chunk_level`) emit a version-1 filter pipeline message (0x000B)
+   with flags 1, the standard NUL names, shuffle before deflate, the
+   element size as shuffle's client value, and the level as
+   deflate's. `Chunk_Level` is 0..9 and is meaningful only for
+   deflate/combined filters. Filtered writes measure every chunk's
+   stored size (gather, shuffle, deflate) before planning, because
+   B-tree keys carry those sizes; the same deterministic
+   compression runs again when payloads are written. Deflate output
+   may exceed the logical chunk (incompressible data); the mask
+   stays zero because the filter is applied, and the stored size is
+   bounded by `Max_Stored_Chunk`. A filter with `Chunk_Rank = 0`,
+   a level above 9, a zero or over-cap measured size, or a stored
+   size from a caller that did not measure is `Bad_Layout`.
 16. The C boundary never propagates an Ada exception. Every wrapper
     catches all exceptions and returns a code; `hd5_last_error` text is
     valid until the next call on the calling thread's sequence. C
@@ -281,7 +306,7 @@ filtered chunked reads. Root package `Hd5_Spot`, crate/GPR
 
 `alr build`, `scripts/prove.sh` (flow + Silver under a hard memory
 cap, logs in `proof/logs/`), AUnit suites via `alr test` (Superblock + Streaming +
-Symbol + Attributes + Writer + Chunked: 59 routines on synthetic structures
+Symbol + Attributes + Writer + Chunked: 62 routines on synthetic structures
 plus temp-file round trips), `gnatprove --mode=silver --level=2`
 with zero unproved checks, and the E2E oracle
 (`tests/e2e_oracle.sh`): dataset fixtures generated with `h5import`,

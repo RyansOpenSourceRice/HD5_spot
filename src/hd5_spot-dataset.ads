@@ -148,7 +148,7 @@ package Hd5_Spot.Dataset is
    --  defined non-overlapping children in sorted order, and a
    --  zero-sized terminator key. Unfiltered chunks require stored
    --  size equal to Chunk_Bytes; filtered chunks (shuffle/deflate)
-   --  store Stored_Size per entry (1 .. Max_Read_Chunk) with logical
+   --  store Stored_Size per entry (1 .. Max_Stored_Chunk) with logical
    --  Chunk_Bytes capped at Max_Read_Chunk for bounded decompression.
    --  Deeper trees, partial edges, skipped/masked or unknown filters
    --  yield Unsupported (never a misread). Buf must hold an 8 KiB node

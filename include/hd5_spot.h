@@ -87,8 +87,9 @@ int hd5_read_attr(int handle, const char *obj_path, const char *name,
  * truncated; partial files may remain on HD5_IO_ERROR.
  *
  * Zero-initialise the struct (e.g. memset) before filling it: fields
- * appended after a release default to contiguous when zero, and a
- * nonzero chunk_rank that does not describe a valid grid is rejected. */
+ * appended after a release default to contiguous and unfiltered when
+ * zero, and a nonzero chunk_rank or chunk_filter that does not
+ * describe a valid request is rejected. */
 struct hd5_dataset_spec {
   const char *path;
   int rank;
@@ -101,10 +102,22 @@ struct hd5_dataset_spec {
    * the dataset contiguous; otherwise chunk_rank must equal rank and
    * chunk_dims holds one chunk size per dimension, each dividing its
    * dimension exactly. At most 64 chunks per dataset and at most 1 MiB
-   * per chunk; filtered and partial-edge chunks are not written yet. */
+   * per chunk; partial-edge chunks are not written yet. */
   int chunk_rank;
   unsigned long long chunk_dims[8];
+  /* Filter pipeline (H5Pset_shuffle/H5Pset_deflate equivalent, v0.10.0).
+   * chunk_filter is one of HD5_FILTER_*; chunk_level is the zlib level
+   * 0..9 and is meaningful only for deflate/combined (4 is the
+   * h5py/libhdf5 norm). Filters require a chunked dataset: a nonzero
+   * filter with chunk_rank = 0 is HD5_BAD_LAYOUT. */
+  int chunk_filter;
+  int chunk_level;
 };
+
+#define HD5_FILTER_NONE 0
+#define HD5_FILTER_SHUFFLE 1
+#define HD5_FILTER_DEFLATE 2
+#define HD5_FILTER_SHUFFLE_DEFLATE 3
 
 int hd5_write_multi_file(const char *file,
                          const char *const *groups, size_t ngroups,
