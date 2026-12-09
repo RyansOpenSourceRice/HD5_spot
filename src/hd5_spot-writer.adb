@@ -119,6 +119,9 @@ package body Hd5_Spot.Writer is
 
       for D in 1 .. Max_Dims loop
          exit when D > Rank;
+         if Dims (D) = 0 then
+            return;
+         end if;
          if Total > Unsigned_64'Last / Dims (D) then
             return;
          end if;
@@ -490,6 +493,9 @@ package body Hd5_Spot.Writer is
          Field (2) := D_Flags;
          Put_U32_LE (Field, 5, Unsigned_32 (D_Size));
          if D_Class = Class_Floating then
+            --  Bytes 2-3 carry precision - 1 (sign position 31/63,
+            --  the HDF5 float norm; h5py/h5import emit it).
+            Put_U16_LE (Field, 3, Unsigned_16 (D_Size * 8 - 1));
             Put_U16_LE (Field, 11, Unsigned_16 (D_Size * 8));
             if D_Size = 8 then
                Field (13) := 52;
@@ -529,5 +535,1315 @@ package body Hd5_Spot.Writer is
 
       Error := None;
    end Encode_Dataset_Header;
+
+   function Valid_Path_Bytes (T : Path_Bytes; L : Natural) return Boolean
+   with
+     Pre => L <= Max_Write_Path;
+
+   function Valid_Path_Bytes (T : Path_Bytes; L : Natural) return Boolean is
+      Depth : Natural := 1;
+      Comp  : Natural := 0;
+   begin
+      if L = 0 or else L > Max_Write_Path then
+         return False;
+      end if;
+      if T (1) = Unsigned_8 (Character'Pos ('/'))
+        or else T (L) = Unsigned_8 (Character'Pos ('/'))
+      then
+         return False;
+      end if;
+      for I in 1 .. L loop
+         pragma Loop_Invariant (Depth in 1 .. 8 and then Comp <= 255);
+         if T (I) = 0 then
+            return False;
+         elsif T (I) = Unsigned_8 (Character'Pos ('/')) then
+            if Comp = 0 or else Comp > 255 then
+               return False;
+            end if;
+            Comp := 0;
+            Depth := Depth + 1;
+            if Depth > 8 then
+               return False;
+            end if;
+            if I + 1 <= L
+              and then T (I + 1) = Unsigned_8 (Character'Pos ('/'))
+            then
+               return False;
+            end if;
+         else
+            Comp := Comp + 1;
+            if Comp > 255 then
+               return False;
+            end if;
+         end if;
+      end loop;
+      if Comp = 0 then
+         return False;
+      end if;
+      return True;
+   end Valid_Path_Bytes;
+
+   function Path_Less (A : Path_Bytes; LA : Natural;
+                       B : Path_Bytes; LB : Natural) return Boolean is
+   begin
+      for I in 1 .. Natural'Min (Natural'Min (LA, LB),
+                                 Max_Write_Path)
+      loop
+         if A (I) < B (I) then
+            return True;
+         elsif A (I) > B (I) then
+            return False;
+         end if;
+      end loop;
+      return LA < LB;
+   end Path_Less;
+
+   function Path_Equal (A : Path_Bytes; LA : Natural;
+                        B : Path_Bytes; LB : Natural) return Boolean is
+   begin
+      if LA /= LB then
+         return False;
+      end if;
+      for I in 1 ..
+        Natural'Min (LA, Max_Write_Path)
+      loop
+         if A (I) /= B (I) then
+            return False;
+         end if;
+      end loop;
+      return True;
+   end Path_Equal;
+
+   procedure Split_Parent (P : Path_Bytes; L : Natural;
+                           PL : out Natural; LS : out Natural;
+                           LL : out Natural)
+   with
+     Pre => L <= Max_Write_Path,
+     Post => PL <= L
+       and then LS in 1 .. L + 1
+       and then LL <= L
+       and then LS + LL - 1 <= L;
+
+   procedure Split_Parent (P : Path_Bytes; L : Natural;
+                           PL : out Natural; LS : out Natural;
+                           LL : out Natural) is
+      Cut : Natural := 0;
+   begin
+      PL := 0;
+      LS := 1;
+      LL := L;
+      for I in 1 .. L loop
+         pragma Loop_Invariant (Cut <= I);
+         if P (I) = Unsigned_8 (Character'Pos ('/')) then
+            Cut := I;
+         end if;
+      end loop;
+      if Cut = 0 then
+         PL := 0;
+         LS := 1;
+         LL := L;
+      else
+         PL := Cut - 1;
+         LS := Cut + 1;
+         LL := L - Cut;
+      end if;
+   end Split_Parent;
+
+   function Last_Equal (A : Path_Bytes; LA : Natural; AS : Natural;
+                        B : Path_Bytes; LB : Natural; BS : Natural)
+                        return Boolean
+   with
+     Pre => LA <= Max_Write_Path and then LB <= Max_Write_Path
+       and then AS in 1 .. Max_Write_Path
+       and then BS in 1 .. Max_Write_Path;
+
+   function Last_Equal (A : Path_Bytes; LA : Natural; AS : Natural;
+                        B : Path_Bytes; LB : Natural; BS : Natural)
+                        return Boolean is
+      LL : Natural;
+   begin
+      if LA < AS or else LB < BS then
+         return False;
+      end if;
+      LL := LA - AS + 1;
+      if LL /= LB - BS + 1 then
+         return False;
+      end if;
+      for I in 0 .. LL - 1 loop
+         if A (AS + I) /= B (BS + I) then
+            return False;
+         end if;
+      end loop;
+      return True;
+   end Last_Equal;
+
+   function Last_Less (A : Path_Bytes; LA : Natural; AS : Natural;
+                       B : Path_Bytes; LB : Natural; BS : Natural)
+                       return Boolean
+   with
+     Pre => LA <= Max_Write_Path and then LB <= Max_Write_Path
+       and then AS in 1 .. Max_Write_Path
+       and then BS in 1 .. Max_Write_Path;
+
+   function Last_Less (A : Path_Bytes; LA : Natural; AS : Natural;
+                       B : Path_Bytes; LB : Natural; BS : Natural)
+                       return Boolean is
+      LLA : constant Natural := (if LA >= AS then LA - AS + 1 else 0);
+      LLB : constant Natural := (if LB >= BS then LB - BS + 1 else 0);
+   begin
+      if LLA = 0 or else LLB = 0 then
+         return LLA < LLB;
+      end if;
+      for I in 0 .. Natural'Min (LLA, LLB) - 1 loop
+         if A (AS + I) < B (BS + I) then
+            return True;
+         elsif A (AS + I) > B (BS + I) then
+            return False;
+         end if;
+      end loop;
+      return LLA < LLB;
+   end Last_Less;
+
+   --  ------------------------------------------------------------------
+   --  Multi-file planner phases.
+   --
+   --  This was one ~700-line procedure. Its Why3 formula reached 54 MiB
+   --  (12 MiB even after loop bounds were made dynamic) and gnat2why
+   --  died with "Fatal error: out of memory", surfaced by GNATprove as
+   --  the misleading "unexpected character 'F'" GNAT bug. Splitting the
+   --  phases keeps every verification context small, the same reason
+   --  Finish_Locate is separate in the reader. All counts that index
+   --  the tables use bounded subtypes so later phases get their index
+   --  bounds from the type, not from re-proving the builder.
+   --  ------------------------------------------------------------------
+
+   subtype Path_Length is Natural range 0 .. Max_Write_Path;
+   subtype Link_Count  is Natural range 0 .. Snod_Links;
+   subtype Seg_Length  is Natural range 0 .. 4_096;
+   subtype Node_Size   is Natural range 0 .. 4_096;
+
+   type Plan_Group is record
+      Len  : Path_Length;
+      Text : Path_Bytes;
+   end record;
+
+   type Plan_Group_Array is
+     array (1 .. Max_Write_Groups) of Plan_Group;
+
+   type Plan_Dataset is record
+      Path_Len : Path_Length;
+      Path     : Path_Bytes;
+      Rank     : Natural range 0 .. Max_Dims;
+      Dims     : Dim_Array;
+      D_Class  : Unsigned_8;
+      D_Flags  : Unsigned_8;
+      D_Size   : Natural;
+      Data_Len : Unsigned_64;
+   end record;
+
+   type Plan_Dataset_Array is
+     array (1 .. Max_Write_Datasets) of Plan_Dataset;
+
+   type Link_Count_Array is
+     array (1 .. Max_Write_Groups) of Link_Count;
+   --  One row per group: assigning a row into the state is a single
+   --  array update, where a 2-D table forced one update per element
+   --  and inflated the Why3 formulas.
+   type Child_Row is array (1 .. Snod_Links) of Path_Bytes;
+   type Child_Len_Row is array (1 .. Snod_Links) of Path_Length;
+   type Child_Kind_Row is array (1 .. Snod_Links) of Boolean;
+   type Child_Index_Row is
+     array (1 .. Snod_Links) of Natural range 0 .. Max_Write_Groups;
+   type Child_Row_Array is
+     array (1 .. Max_Write_Groups) of Child_Row;
+   type Child_Len_Row_Array is
+     array (1 .. Max_Write_Groups) of Child_Len_Row;
+   type Child_Kind_Row_Array is
+     array (1 .. Max_Write_Groups) of Child_Kind_Row;
+   type Child_Index_Row_Array is
+     array (1 .. Max_Write_Groups) of Child_Index_Row;
+   type Seg_Length_Array is
+     array (1 .. Max_Write_Groups) of Seg_Length;
+   type Node_Size_Array is
+     array (1 .. Max_Write_Datasets) of Node_Size;
+
+   type Multi_Plan_State is record
+      GTab   : Plan_Group_Array;
+      NG     : Natural range 1 .. Max_Write_Groups;
+      DTab   : Plan_Dataset_Array;
+      Num_D  : Natural range 0 .. Max_Write_Datasets;
+      Cnt    : Link_Count_Array;
+      CNam   : Child_Row_Array;
+      CNamL  : Child_Len_Row_Array;
+      CIsG   : Child_Kind_Row_Array;
+      CIdx   : Child_Index_Row_Array;
+      SegL   : Seg_Length_Array;
+      HdrN   : Node_Size_Array;
+      Layout : Multi_Layout;
+   end record;
+
+   --  Validate the request: bounded counts, well-formed paths, unique
+   --  names, dataset kind/size/length agreement. Nothing is built.
+   procedure Validate_Multi_Inputs
+     (N_Groups    : Natural;
+      Group_Paths : Group_In_Array;
+      N_Datasets  : Natural;
+      Datasets    : Dataset_In_Array;
+      Ok          : out Boolean;
+      Error       : out Error_Kind)
+   with
+     Pre => N_Groups <= Max_Write_Groups
+       and then N_Datasets <= Max_Write_Datasets;
+
+   procedure Validate_Multi_Inputs
+     (N_Groups    : Natural;
+      Group_Paths : Group_In_Array;
+      N_Datasets  : Natural;
+      Datasets    : Dataset_In_Array;
+      Ok          : out Boolean;
+      Error       : out Error_Kind)
+   is
+   begin
+      Ok := False;
+      Error := Bad_Layout;
+
+      --  Validate explicit groups.
+      for I in 1 .. N_Groups loop
+         if Group_Paths (I).Len = 0
+           or else Group_Paths (I).Len > Max_Write_Path
+         then
+            return;
+         end if;
+         if not Valid_Path_Bytes (Group_Paths (I).Text,
+                                  Group_Paths (I).Len)
+         then
+            return;
+         end if;
+      end loop;
+      --  Duplicates among explicit groups are malformed.
+      for I in 1 .. N_Groups loop
+         for J in 1 .. N_Groups loop
+            if J > I
+              and then Path_Equal (Group_Paths (I).Text,
+                                    Group_Paths (I).Len,
+                                    Group_Paths (J).Text,
+                                    Group_Paths (J).Len)
+            then
+               return;
+            end if;
+         end loop;
+      end loop;
+
+      --  Validate datasets (headers mirror the single-file planner).
+      for I in 1 .. N_Datasets loop
+         if Datasets (I).Path_Len = 0
+           or else Datasets (I).Path_Len > Max_Write_Path
+         then
+            return;
+         end if;
+         if not Valid_Path_Bytes (Datasets (I).Path,
+                                  Datasets (I).Path_Len)
+         then
+            return;
+         end if;
+         if Datasets (I).Rank not in 1 .. Max_Dims then
+            return;
+         end if;
+         for D in 1 .. Datasets (I).Rank loop
+            if Datasets (I).Dims (D) = 0 then
+               return;
+            end if;
+         end loop;
+         Error := Unsupported;
+         if Datasets (I).D_Class /= Class_Fixed_Point
+           and then Datasets (I).D_Class /= Class_Floating
+         then
+            return;
+         end if;
+         if Datasets (I).D_Class = Class_Floating then
+            if Datasets (I).D_Size /= 4
+              and then Datasets (I).D_Size /= 8
+            then
+               return;
+            end if;
+            if Datasets (I).D_Flags /= Order_Float_LE then
+               return;
+            end if;
+         else
+            if Datasets (I).D_Size not in 1 | 2 | 4 | 8 then
+               return;
+            end if;
+            if Datasets (I).D_Flags /= Order_Signed_LE
+              and then Datasets (I).D_Flags /= Order_Unsigned_LE
+            then
+               return;
+            end if;
+         end if;
+         declare
+            Total : Unsigned_64 := 1;
+            DL    : Unsigned_64;
+         begin
+            for D in 1 .. Datasets (I).Rank loop
+               --  Re-checked here (not just in the earlier loop) so
+               --  the division below is provably safe.
+               if Datasets (I).Dims (D) = 0 then
+                  return;
+               end if;
+               if Total > Unsigned_64'Last / Datasets (I).Dims (D) then
+                  return;
+               end if;
+               Total := Total * Datasets (I).Dims (D);
+            end loop;
+            if Total > Unsigned_64'Last
+              / Unsigned_64 (Datasets (I).D_Size)
+            then
+               return;
+            end if;
+            DL := Total * Unsigned_64 (Datasets (I).D_Size);
+            Error := Bad_Layout;
+            if DL = 0 or else DL /= Datasets (I).Data_Len then
+               return;
+            end if;
+         end;
+      end loop;
+      Error := Bad_Layout;
+
+      --  Duplicate dataset paths are malformed.
+      for I in 1 .. N_Datasets loop
+         for J in 1 .. N_Datasets loop
+            if J > I
+              and then Path_Equal (Datasets (I).Path,
+                                    Datasets (I).Path_Len,
+                                    Datasets (J).Path,
+                                    Datasets (J).Path_Len)
+            then
+               return;
+            end if;
+         end loop;
+      end loop;
+      --  A dataset path colliding with a group path is malformed.
+      for I in 1 .. N_Datasets loop
+         for J in 1 .. N_Groups loop
+            if Path_Equal (Datasets (I).Path,
+                             Datasets (I).Path_Len,
+                             Group_Paths (J).Text,
+                             Group_Paths (J).Len)
+            then
+               return;
+            end if;
+         end loop;
+      end loop;
+
+      Ok := True;
+      Error := None;
+   end Validate_Multi_Inputs;
+
+   --  Build the group table (root plus explicit plus implicit parents)
+   --  and copy the datasets. Duplicates are already rejected.
+   procedure Build_Multi_Tables
+     (N_Groups    : Natural;
+      Group_Paths : Group_In_Array;
+      N_Datasets  : Natural;
+      Datasets    : Dataset_In_Array;
+      S           : in out Multi_Plan_State;
+      Ok          : out Boolean;
+      Error       : out Error_Kind)
+   with
+     Pre => N_Groups <= Max_Write_Groups
+       and then N_Datasets <= Max_Write_Datasets;
+
+   procedure Build_Multi_Tables
+     (N_Groups    : Natural;
+      Group_Paths : Group_In_Array;
+      N_Datasets  : Natural;
+      Datasets    : Dataset_In_Array;
+      S           : in out Multi_Plan_State;
+      Ok          : out Boolean;
+      Error       : out Error_Kind)
+   is
+   begin
+      Ok := False;
+      Error := Bad_Layout;
+
+      --  Group table: root plus explicit plus implicit parents.
+      S.GTab (1) := (Len => 0, Text => [others => 0]);
+      S.NG := 1;
+      for I in 1 .. N_Groups loop
+         --  Re-checked here so the length conversion below is
+         --  justified locally; validation already rejected longer
+         --  explicit paths.
+         if Group_Paths (I).Len > Max_Write_Path then
+            return;
+         end if;
+         declare
+            Found : Boolean := False;
+            GLen  : constant Path_Length :=
+              Path_Length (Group_Paths (I).Len);
+         begin
+            for K in 1 .. S.NG loop
+               if S.GTab (K).Len = GLen
+                 and then Path_Equal (S.GTab (K).Text, S.GTab (K).Len,
+                                       Group_Paths (I).Text,
+                                       Group_Paths (I).Len)
+               then
+                  Found := True;
+               end if;
+            end loop;
+            if not Found then
+               if S.NG = Max_Write_Groups then
+                  Error := Unsupported;
+                  return;
+               end if;
+               S.NG := S.NG + 1;
+               S.GTab (S.NG) := (Len => GLen,
+                                 Text => Group_Paths (I).Text);
+            end if;
+            --  Implicit parents of this explicit group.
+            declare
+               L : constant Path_Length := GLen;
+            begin
+               for C in 1 .. L loop
+                  if Group_Paths (I).Text (C)
+                    = Unsigned_8 (Character'Pos ('/'))
+                  then
+                     declare
+                        PL   : constant Path_Length := Path_Length (C - 1);
+                        Have : Boolean := False;
+                     begin
+                        for K in 1 .. S.NG loop
+                           if S.GTab (K).Len = PL then
+                              declare
+                                 Same : Boolean := True;
+                              begin
+                                 for B in 1 .. PL loop
+                                    if S.GTab (K).Text (B)
+                                      /= Group_Paths (I).Text (B)
+                                    then
+                                       Same := False;
+                                    end if;
+                                 end loop;
+                                 if Same then
+                                    Have := True;
+                                 end if;
+                              end;
+                           end if;
+                        end loop;
+                        if not Have then
+                           if S.NG = Max_Write_Groups then
+                              Error := Unsupported;
+                              return;
+                           end if;
+                           S.NG := S.NG + 1;
+                           S.GTab (S.NG).Len := PL;
+                           for B in 1 .. PL loop
+                              S.GTab (S.NG).Text (B) :=
+                                Group_Paths (I).Text (B);
+                           end loop;
+                           for B in PL + 1 .. Max_Write_Path loop
+                              S.GTab (S.NG).Text (B) := 0;
+                           end loop;
+                        end if;
+                     end;
+                  end if;
+               end loop;
+            end;
+         end;
+      end loop;
+
+      --  Implicit parents of datasets.
+      for I in 1 .. N_Datasets loop
+         if Datasets (I).Path_Len > Max_Write_Path
+           or else Datasets (I).Rank > Max_Dims
+         then
+            return;
+         end if;
+         declare
+            PL, LS, LL : Natural;
+         begin
+            Split_Parent (Datasets (I).Path, Datasets (I).Path_Len,
+                          PL, LS, LL);
+            if PL > 0 then
+               declare
+                  PLen : constant Path_Length := Path_Length (PL);
+                  Have : Boolean := False;
+               begin
+                  for K in 1 .. S.NG loop
+                     if S.GTab (K).Len = PLen then
+                        declare
+                           Same : Boolean := True;
+                        begin
+                           for B in 1 .. PLen loop
+                              if S.GTab (K).Text (B)
+                                /= Datasets (I).Path (B)
+                              then
+                                 Same := False;
+                              end if;
+                           end loop;
+                           if Same then
+                              Have := True;
+                           end if;
+                        end;
+                     end if;
+                  end loop;
+                  if not Have then
+                     if S.NG = Max_Write_Groups then
+                        Error := Unsupported;
+                        return;
+                     end if;
+                     S.NG := S.NG + 1;
+                     S.GTab (S.NG).Len := PLen;
+                     for B in 1 .. PLen loop
+                        S.GTab (S.NG).Text (B) := Datasets (I).Path (B);
+                     end loop;
+                     for B in PLen + 1 .. Max_Write_Path loop
+                        S.GTab (S.NG).Text (B) := 0;
+                     end loop;
+                  end if;
+                  --  Deeper ancestors of that parent.
+                  for C in 1 .. PLen loop
+                     if Datasets (I).Path (C)
+                       = Unsigned_8 (Character'Pos ('/'))
+                     then
+                        declare
+                           AL    : constant Path_Length :=
+                             Path_Length (C - 1);
+                           Have2 : Boolean := False;
+                        begin
+                           for K in 1 .. S.NG loop
+                              if S.GTab (K).Len = AL then
+                                 declare
+                                    Same : Boolean := True;
+                                 begin
+                                    for B in 1 .. AL loop
+                                       if S.GTab (K).Text (B)
+                                         /= Datasets (I).Path (B)
+                                       then
+                                          Same := False;
+                                       end if;
+                                    end loop;
+                                    if Same then
+                                       Have2 := True;
+                                    end if;
+                                 end;
+                              end if;
+                           end loop;
+                           if not Have2 then
+                              if S.NG = Max_Write_Groups then
+                                 Error := Unsupported;
+                                 return;
+                              end if;
+                              S.NG := S.NG + 1;
+                              S.GTab (S.NG).Len := AL;
+                              for B in 1 .. AL loop
+                                 S.GTab (S.NG).Text (B) :=
+                                   Datasets (I).Path (B);
+                              end loop;
+                              for B in AL + 1 .. Max_Write_Path loop
+                                 S.GTab (S.NG).Text (B) := 0;
+                              end loop;
+                           end if;
+                        end;
+                     end if;
+                  end loop;
+               end;
+            end if;
+         end;
+      end loop;
+
+      --  Datasets: bounded copy for the planner's own table. The
+      --  bounds are re-checked per entry: the earlier validation
+      --  runs in a different subprogram, so its facts are not in
+      --  scope here.
+      S.Num_D := N_Datasets;
+      for I in 1 .. S.Num_D loop
+         if Datasets (I).Path_Len > Max_Write_Path
+           or else Datasets (I).Rank > Max_Dims
+         then
+            return;
+         end if;
+         S.DTab (I) :=
+           (Path_Len => Path_Length (Datasets (I).Path_Len),
+            Path     => Datasets (I).Path,
+            Rank     => Datasets (I).Rank,
+            Dims     => Datasets (I).Dims,
+            D_Class  => Datasets (I).D_Class,
+            D_Flags  => Datasets (I).D_Flags,
+            D_Size   => Datasets (I).D_Size,
+            Data_Len => Datasets (I).Data_Len);
+      end loop;
+
+      Ok := True;
+      Error := None;
+   end Build_Multi_Tables;
+
+   --  Sort groups (root "" first) and datasets by full path.
+   procedure Sort_Multi_Tables (S : in out Multi_Plan_State) is
+      TmpG : Plan_Group;
+      TmpD : Plan_Dataset;
+   begin
+      for I in 1 .. S.NG loop
+         for J in 1 .. S.NG loop
+            if J > I
+              and then Path_Less (S.GTab (J).Text, S.GTab (J).Len,
+                                    S.GTab (I).Text, S.GTab (I).Len)
+            then
+               TmpG := S.GTab (I);
+               S.GTab (I) := S.GTab (J);
+               S.GTab (J) := TmpG;
+            end if;
+         end loop;
+      end loop;
+      for I in 1 .. S.Num_D loop
+         for J in 1 .. S.Num_D loop
+            if J > I
+              and then Path_Less (S.DTab (J).Path, S.DTab (J).Path_Len,
+                                    S.DTab (I).Path, S.DTab (I).Path_Len)
+            then
+               TmpD := S.DTab (I);
+               S.DTab (I) := S.DTab (J);
+               S.DTab (J) := TmpD;
+            end if;
+         end loop;
+      end loop;
+   end Sort_Multi_Tables;
+
+   --  Children per group (subgroups then datasets), sorted by name.
+   procedure Build_Multi_Children
+     (S     : in out Multi_Plan_State;
+      Ok    : out Boolean;
+      Error : out Error_Kind);
+
+   procedure Build_Multi_Children
+     (S     : in out Multi_Plan_State;
+      Ok    : out Boolean;
+      Error : out Error_Kind)
+   is
+   begin
+      Ok := False;
+      Error := Bad_Layout;
+      for G in 1 .. S.NG loop
+         declare
+            Names : Child_Row := [others => [others => 0]];
+            NL  : Child_Len_Row := [others => 0];
+            KG  : Child_Kind_Row := [others => False];
+            IX  : Child_Index_Row := [others => 0];
+            Cnt : Link_Count := 0;
+         begin
+            --  Subgroups whose parent is G.
+            for H in 1 .. S.NG loop
+               if H /= G then
+                  declare
+                     PL, LS, LL : Natural;
+                  begin
+                     Split_Parent (S.GTab (H).Text, S.GTab (H).Len,
+                                   PL, LS, LL);
+                     declare
+                        Parent_Len : constant Path_Length :=
+                          Path_Length (PL);
+                        Is_Child   : Boolean;
+                     begin
+                        if S.GTab (G).Len = 0 then
+                           Is_Child := (Parent_Len = 0);
+                        else
+                           Is_Child := (Parent_Len = S.GTab (G).Len);
+                           if Is_Child then
+                              for B in 1 .. Parent_Len loop
+                                 if S.GTab (H).Text (B)
+                                   /= S.GTab (G).Text (B)
+                                 then
+                                    Is_Child := False;
+                                 end if;
+                              end loop;
+                           end if;
+                        end if;
+                        if Is_Child then
+                           if Cnt = Snod_Links then
+                              Error := Unsupported;
+                              return;
+                           end if;
+                           Cnt := Cnt + 1;
+                           NL (Cnt) := Path_Length (LL);
+                           for B in 1 .. LL loop
+                              Names (Cnt) (B) :=
+                                S.GTab (H).Text (LS + B - 1);
+                           end loop;
+                           KG (Cnt) := True;
+                           IX (Cnt) := H;
+                        end if;
+                     end;
+                  end;
+               end if;
+            end loop;
+            --  Datasets whose parent is G.
+            for D in 1 .. S.Num_D loop
+               declare
+                  PL, LS, LL : Natural;
+               begin
+                  Split_Parent (S.DTab (D).Path, S.DTab (D).Path_Len,
+                                PL, LS, LL);
+                  declare
+                     Is_Child : Boolean;
+                  begin
+                     if S.GTab (G).Len = 0 then
+                        Is_Child := (PL = 0);
+                     else
+                        Is_Child := (PL = S.GTab (G).Len);
+                        if Is_Child then
+                           for B in 1 .. Natural'Min (PL, Max_Write_Path) loop
+                              if S.DTab (D).Path (B)
+                                /= S.GTab (G).Text (B)
+                              then
+                                 Is_Child := False;
+                              end if;
+                           end loop;
+                        end if;
+                     end if;
+                     if Is_Child then
+                        if Cnt = Snod_Links then
+                           Error := Unsupported;
+                           return;
+                        end if;
+                        Cnt := Cnt + 1;
+                        NL (Cnt) := Path_Length (LL);
+                        for B in 1 .. LL loop
+                           Names (Cnt) (B) :=
+                             S.DTab (D).Path (LS + B - 1);
+                        end loop;
+                        KG (Cnt) := False;
+                        IX (Cnt) := D;
+                     end if;
+                  end;
+               end;
+            end loop;
+            --  Sort children by name bytes.
+            for A in 1 .. Cnt loop
+               for B in 1 .. Cnt loop
+                  if B > A
+                    and then Last_Less (Names (B), NL (B), 1,
+                                         Names (A), NL (A), 1)
+                  then
+                     declare
+                        TL : Path_Length := NL (A);
+                        TB : Path_Bytes := Names (A);
+                        TK : Boolean := KG (A);
+                        TI : Natural := IX (A);
+                     begin
+                        NL (A) := NL (B);
+                        Names (A) := Names (B);
+                        KG (A) := KG (B);
+                        IX (A) := IX (B);
+                        NL (B) := TL;
+                        Names (B) := TB;
+                        KG (B) := TK;
+                        IX (B) := TI;
+                     end;
+                  end if;
+               end loop;
+            end loop;
+            --  Duplicate names within a group are malformed.
+            for A in 1 .. Cnt loop
+               for B in 1 .. Cnt loop
+                  if B > A
+                    and then NL (A) = NL (B)
+                    and then Last_Equal (Names (A), NL (A), 1,
+                                          Names (B), NL (B), 1)
+                  then
+                     Error := Bad_Layout;
+                     return;
+                  end if;
+               end loop;
+            end loop;
+            if Cnt = 0 then
+               Error := Unsupported;
+               return;
+            end if;
+            S.Cnt (G) := Cnt;
+            S.CNam (G) := Names;
+            S.CNamL (G) := NL;
+            S.CIsG (G) := KG;
+            S.CIdx (G) := IX;
+         end;
+      end loop;
+      Ok := True;
+      Error := None;
+   end Build_Multi_Children;
+
+   --  Heap segment length per group and dataset header size.
+   procedure Size_Multi_Objects
+     (S     : in out Multi_Plan_State;
+      Ok    : out Boolean;
+      Error : out Error_Kind);
+
+   procedure Size_Multi_Objects
+     (S     : in out Multi_Plan_State;
+      Ok    : out Boolean;
+      Error : out Error_Kind)
+   is
+   begin
+      Ok := False;
+      Error := Bad_Layout;
+      for G in 1 .. S.NG loop
+         declare
+            Seg : Natural := 8 + 16;
+         begin
+            for C in 1 .. S.Cnt (G) loop
+               pragma Loop_Invariant (Seg in 24 .. 4_096);
+               Seg := Seg + Pad8 (S.CNamL (G) (C) + 1);
+               if Seg > 4_096 then
+                  Error := Unsupported;
+                  return;
+               end if;
+            end loop;
+            S.SegL (G) := Seg;
+         end;
+      end loop;
+      for D in 1 .. S.Num_D loop
+         declare
+            Ds : constant Natural := 8 + S.DTab (D).Rank * 8;
+            Ts : constant Natural :=
+              (if S.DTab (D).D_Class = Class_Floating then 24 else 16);
+            Hn : constant Natural := 16 + (8 + Ds) + (8 + Ts) + (8 + 24);
+         begin
+            if Hn > 4_096 then
+               Error := Unsupported;
+               return;
+            end if;
+            S.HdrN (D) := Hn;
+         end;
+      end loop;
+      Ok := True;
+      Error := None;
+   end Size_Multi_Objects;
+
+   --  Assign every address: group headers, B-trees, SNODs, heaps,
+   --  dataset headers, then back-to-back values.
+   procedure Assign_Multi_Addresses
+     (S     : in out Multi_Plan_State;
+      Ok    : out Boolean;
+      Error : out Error_Kind);
+
+   procedure Assign_Multi_Addresses
+     (S     : in out Multi_Plan_State;
+      Ok    : out Boolean;
+      Error : out Error_Kind)
+   is
+      Cur : Unsigned_64 := 48;
+   begin
+      Ok := False;
+      Error := Bad_Layout;
+      for G in 1 .. S.NG loop
+         S.Layout.Groups (G).Header_Addr := Cur;
+         if Cur > Unsigned_64'Last - 40 then
+            Error := Bad_Offset;
+            return;
+         end if;
+         Cur := Cur + 40;
+         S.Layout.Groups (G).Btree_Addr := Cur;
+         if Cur > Unsigned_64'Last - Unsigned_64 (Btree_1_Size) then
+            Error := Bad_Offset;
+            return;
+         end if;
+         Cur := Cur + Unsigned_64 (Btree_1_Size);
+         S.Layout.Groups (G).Snod_Addr := Cur;
+         if Cur > Unsigned_64'Last - Unsigned_64 (Snod_1_Size) then
+            Error := Bad_Offset;
+            return;
+         end if;
+         Cur := Cur + Unsigned_64 (Snod_1_Size);
+         S.Layout.Groups (G).Heap_Addr := Cur;
+         if Cur > Unsigned_64'Last - 32 then
+            Error := Bad_Offset;
+            return;
+         end if;
+         Cur := Cur + 32;
+         S.Layout.Groups (G).Heap_Seg := Cur;
+         S.Layout.Groups (G).Heap_Seg_Len := S.SegL (G);
+         if Cur > Unsigned_64'Last - Unsigned_64 (S.SegL (G)) then
+            Error := Bad_Offset;
+            return;
+         end if;
+         Cur := Cur + Unsigned_64 (S.SegL (G));
+         S.Layout.Groups (G).N_Links := S.Cnt (G);
+      end loop;
+      for D in 1 .. S.Num_D loop
+         S.Layout.Datasets (D).Path_Len := S.DTab (D).Path_Len;
+         S.Layout.Datasets (D).Path := S.DTab (D).Path;
+         S.Layout.Datasets (D).Header_Addr := Cur;
+         S.Layout.Datasets (D).Header_Size := S.HdrN (D);
+         if Cur > Unsigned_64'Last - Unsigned_64 (S.HdrN (D)) then
+            Error := Bad_Offset;
+            return;
+         end if;
+         Cur := Cur + Unsigned_64 (S.HdrN (D));
+         S.Layout.Datasets (D).Data_Size := S.DTab (D).Data_Len;
+      end loop;
+      S.Layout.Meta_End := Cur;
+      if S.Layout.Meta_End > Unsigned_64 (Max_Write_Meta) then
+         Error := Unsupported;
+         return;
+      end if;
+      for D in 1 .. S.Num_D loop
+         S.Layout.Datasets (D).Data_Addr := Cur;
+         if Cur > Unsigned_64'Last - S.DTab (D).Data_Len then
+            Error := Bad_Offset;
+            return;
+         end if;
+         Cur := Cur + S.DTab (D).Data_Len;
+      end loop;
+      S.Layout.Eof_At := Cur;
+      S.Layout.N_Groups := S.NG;
+      S.Layout.N_Datasets := S.Num_D;
+      Ok := True;
+      Error := None;
+   end Assign_Multi_Addresses;
+
+   --  Fill links: heap offsets then child header addresses.
+   procedure Fill_Multi_Links
+     (S     : in out Multi_Plan_State;
+      Ok    : out Boolean;
+      Error : out Error_Kind);
+
+   procedure Fill_Multi_Links
+     (S     : in out Multi_Plan_State;
+      Ok    : out Boolean;
+      Error : out Error_Kind)
+   is
+   begin
+      Ok := False;
+      Error := Bad_Layout;
+      for G in 1 .. S.NG loop
+         --  Build the link array locally, then assign it to the
+         --  layout in one update. Writing each component through
+         --  Layout.Groups (G).Links (C) made every assignment update
+         --  a nested 8 x 8 x 256-byte map and inflated the Why3
+         --  formula to 33 MiB.
+         declare
+            LA  : Child_Array :=
+              [others => (Name_Len => 0, Name => [others => 0],
+                          Heap_Off => 0, Child_Addr => 0,
+                          Is_Group => False, Child_Btree => 0,
+                          Child_Heap => 0)];
+            Off : Unsigned_64 := 8;
+         begin
+            for C in 1 .. S.Cnt (G) loop
+               LA (C).Name_Len := S.CNamL (G) (C);
+               LA (C).Name := S.CNam (G) (C);
+               LA (C).Heap_Off := Off;
+               Off := Off + Unsigned_64 (Pad8 (S.CNamL (G) (C) + 1));
+               LA (C).Is_Group := S.CIsG (G) (C);
+               if S.CIsG (G) (C) then
+                  --  Bounds re-checked: the index was stored as a
+                  --  plain count and the table is smaller than the
+                  --  state subtype's limit would suggest.
+                  if S.CIdx (G) (C) not in 1 .. S.NG then
+                     Error := Bad_Layout;
+                     return;
+                  end if;
+                  LA (C).Child_Addr :=
+                    S.Layout.Groups (S.CIdx (G) (C)).Header_Addr;
+                  LA (C).Child_Btree :=
+                    S.Layout.Groups (S.CIdx (G) (C)).Btree_Addr;
+                  LA (C).Child_Heap :=
+                    S.Layout.Groups (S.CIdx (G) (C)).Heap_Addr;
+               else
+                  if S.CIdx (G) (C) not in 1 .. S.Num_D then
+                     Error := Bad_Layout;
+                     return;
+                  end if;
+                  LA (C).Child_Addr :=
+                    S.Layout.Datasets (S.CIdx (G) (C)).Header_Addr;
+                  LA (C).Child_Btree := 0;
+                  LA (C).Child_Heap := 0;
+               end if;
+            end loop;
+            S.Layout.Groups (G).Links := LA;
+         end;
+      end loop;
+      Ok := True;
+      Error := None;
+   end Fill_Multi_Links;
+
+   procedure Plan_Multi_File
+     (N_Groups    : Natural;
+      Group_Paths : Group_In_Array;
+      N_Datasets  : Natural;
+      Datasets    : Dataset_In_Array;
+      Layout      : out Multi_Layout;
+      Error       : out Error_Kind)
+   is
+      S  : Multi_Plan_State :=
+        (GTab   => [others => (Len => 0, Text => [others => 0])],
+         NG     => 1,
+         DTab   => [others =>
+                      (Path_Len => 0, Path => [others => 0], Rank => 0,
+                       Dims => [others => 0], D_Class => 0, D_Flags => 0,
+                       D_Size => 0, Data_Len => 0)],
+         Num_D  => 0,
+         Cnt    => [others => 0],
+         CNam   => [others => [others => [others => 0]]],
+         CNamL  => [others => [others => 0]],
+         CIsG   => [others => [others => False]],
+         CIdx   => [others => [others => 0]],
+         SegL   => [others => 0],
+         HdrN   => [others => 0],
+         Layout =>
+           (N_Groups   => 0,
+            Groups     => [others =>
+                             (Header_Addr => 0, Btree_Addr => 0,
+                              Snod_Addr => 0, Heap_Addr => 0,
+                              Heap_Seg => 0, Heap_Seg_Len => 0,
+                              N_Links => 0,
+                              Links => [others =>
+                                          (Name_Len => 0,
+                                           Name => [others => 0],
+                                           Heap_Off => 0,
+                                           Child_Addr => 0,
+                                           Is_Group => False,
+                                           Child_Btree => 0,
+                                           Child_Heap => 0)])],
+            N_Datasets => 0,
+            Datasets   => [others =>
+                             (Path_Len => 0, Path => [others => 0],
+                              Header_Addr => 0, Header_Size => 0,
+                              Data_Addr => 0, Data_Size => 0)],
+            Eof_At     => 0,
+            Meta_End   => 0));
+      Ok : Boolean;
+   begin
+      Error := Bad_Layout;
+      if N_Groups > Max_Write_Groups
+        or else N_Datasets > Max_Write_Datasets
+      then
+         Layout := S.Layout;
+         Error := Unsupported;
+         return;
+      end if;
+      if N_Groups = 0 and then N_Datasets = 0 then
+         Layout := S.Layout;
+         return;
+      end if;
+      pragma Assert (N_Groups <= Max_Write_Groups
+                       and then N_Datasets <= Max_Write_Datasets);
+
+      Validate_Multi_Inputs
+        (N_Groups, Group_Paths, N_Datasets, Datasets, Ok, Error);
+      if not Ok then
+         Layout := S.Layout;
+         return;
+      end if;
+
+      Build_Multi_Tables
+        (N_Groups, Group_Paths, N_Datasets, Datasets, S, Ok, Error);
+      if not Ok then
+         Layout := S.Layout;
+         return;
+      end if;
+
+      Sort_Multi_Tables (S);
+
+      Build_Multi_Children (S, Ok, Error);
+      if not Ok then
+         Layout := S.Layout;
+         return;
+      end if;
+
+      Size_Multi_Objects (S, Ok, Error);
+      if not Ok then
+         Layout := S.Layout;
+         return;
+      end if;
+
+      Assign_Multi_Addresses (S, Ok, Error);
+      if not Ok then
+         Layout := S.Layout;
+         return;
+      end if;
+
+      Fill_Multi_Links (S, Ok, Error);
+      Layout := S.Layout;
+      if not Ok then
+         return;
+      end if;
+      Error := None;
+   end Plan_Multi_File;
+
+
+   procedure Encode_Snod_N
+     (Buf      : in out Byte_Buffer;
+      Last     : in out Natural;
+      Links    : Child_Array;
+      N_Links  : Natural;
+      Error    : out Error_Kind)
+   is
+      Start : Natural;
+   begin
+      Error := No_Space;
+      if N_Links not in 1 .. Snod_Links then
+         Error := Bad_Layout;
+         return;
+      end if;
+      if Snod_1_Size > Buf'Length
+        or else Last > Buf'Last - Snod_1_Size
+      then
+         return;
+      end if;
+      if Last + 1 < Buf'First then
+         Error := Bad_Offset;
+         return;
+      end if;
+      null;
+      Start := Last + 1;
+      for I in 0 .. Snod_1_Size - 1 loop
+         Buf (Buffer_Index (Start + I)) := 0;
+      end loop;
+      Buf (Buffer_Index (Start)) := 16#53#;
+      Buf (Buffer_Index (Start + 1)) := 16#4E#;
+      Buf (Buffer_Index (Start + 2)) := 16#4F#;
+      Buf (Buffer_Index (Start + 3)) := 16#44#;
+      Buf (Buffer_Index (Start + 4)) := 1;
+      Put_U16_LE (Buf, Buffer_Index (Start + 6), Unsigned_16 (N_Links));
+      for I in 1 .. Snod_Links loop
+         exit when I > N_Links;
+         Put_Offset_LE
+           (Buf, Buffer_Index (Start + 8 + (I - 1) * 40),
+            Links (I).Heap_Off, Write_Offset_Size);
+         Put_Offset_LE
+           (Buf, Buffer_Index (Start + 16 + (I - 1) * 40),
+            Links (I).Child_Addr, Write_Offset_Size);
+         if Links (I).Is_Group then
+            --  Entry base is Start+8+(I-1)*40: cache type at
+            --  +16, B-tree at +24, heap at +32 (HDF5 group-link
+            --  norm; dataset links stay cache type 0).
+            Put_U32_LE
+              (Buf, Buffer_Index (Start + 24 + (I - 1) * 40), 1);
+            Put_Offset_LE
+              (Buf, Buffer_Index (Start + 32 + (I - 1) * 40),
+               Links (I).Child_Btree, Write_Offset_Size);
+            Put_Offset_LE
+              (Buf, Buffer_Index (Start + 40 + (I - 1) * 40),
+               Links (I).Child_Heap, Write_Offset_Size);
+         end if;
+      end loop;
+      Last := Start + Snod_1_Size - 1;
+      Error := None;
+   end Encode_Snod_N;
+
+   procedure Encode_Heap_Multi
+     (Buf      : in out Byte_Buffer;
+      Last     : in out Natural;
+      Links    : Child_Array;
+      N_Links  : Natural;
+      Seg_Addr : File_Offset;
+      Seg_Len  : Natural;
+      Error    : out Error_Kind)
+   is
+      Start  : Natural;
+      Expect : Natural;
+      Off    : Natural;
+   begin
+      Error := Bad_Layout;
+      if N_Links not in 1 .. Snod_Links then
+         return;
+      end if;
+      if Seg_Len not in 32 .. 4_096 then
+         return;
+      end if;
+      for I in 1 .. Snod_Links loop
+         exit when I > N_Links;
+         if Links (I).Name_Len = 0
+           or else Links (I).Name_Len > Max_Write_Path
+         then
+            return;
+         end if;
+         for B in 1 .. Links (I).Name_Len loop
+            if Links (I).Name (B) = 0
+              or else Links (I).Name (B)
+                = Unsigned_8 (Character'Pos ('/'))
+            then
+               return;
+            end if;
+         end loop;
+      end loop;
+      Expect := 8 + 16;
+      for I in 1 .. Snod_Links loop
+         exit when I > N_Links;
+         pragma Loop_Invariant (Expect in 24 .. 4_096);
+         --  Re-checked here: the first validation loop ran in a
+         --  separate statement sequence, so its facts are not in
+         --  scope for the size arithmetic below.
+         if Links (I).Name_Len not in 1 .. Max_Write_Path then
+            Error := Bad_Layout;
+            return;
+         end if;
+         Expect := Expect + Pad8 (Links (I).Name_Len + 1);
+         if Expect > 4_096 then
+            Error := Unsupported;
+            return;
+         end if;
+      end loop;
+      if Expect /= Seg_Len then
+         return;
+      end if;
+
+      Error := No_Space;
+      if 32 + Seg_Len > Buf'Length
+        or else Last > Buf'Last - (32 + Seg_Len)
+      then
+         return;
+      end if;
+      if Last + 1 < Buf'First then
+         Error := Bad_Offset;
+         return;
+      end if;
+      Start := Last + 1;
+      for I in 0 .. 32 + Seg_Len - 1 loop
+         Buf (Buffer_Index (Start + I)) := 0;
+      end loop;
+      Buf (Buffer_Index (Start)) := 16#48#;
+      Buf (Buffer_Index (Start + 1)) := 16#45#;
+      Buf (Buffer_Index (Start + 2)) := 16#41#;
+      Buf (Buffer_Index (Start + 3)) := 16#50#;
+      Put_Offset_LE
+        (Buf, Buffer_Index (Start + 8), Unsigned_64 (Seg_Len),
+         Write_Length_Size);
+      Put_Offset_LE
+        (Buf, Buffer_Index (Start + 16), Unsigned_64 (Seg_Len - 16),
+         Write_Length_Size);
+      Put_Offset_LE
+        (Buf, Buffer_Index (Start + 24), Seg_Addr, Write_Offset_Size);
+      Off := 8;
+      for I in 1 .. Snod_Links loop
+         exit when I > N_Links;
+         if Unsigned_64 (Off) /= Links (I).Heap_Off then
+            Error := Bad_Layout;
+            return;
+         end if;
+         --  Names never reach the trailing 16-byte free block, so
+         --  the copy stays inside the segment and inside Buf.
+         if Off > Seg_Len - 17 then
+            Error := Bad_Layout;
+            return;
+         end if;
+         if Links (I).Name_Len > Seg_Len - 16 - Off
+           or else Links (I).Name_Len not in 1 .. Max_Write_Path
+         then
+            Error := Bad_Layout;
+            return;
+         end if;
+         for B in 1 .. Links (I).Name_Len loop
+            Buf (Buffer_Index (Start + 32 + Off + (B - 1))) :=
+              Links (I).Name (B);
+         end loop;
+         Off := Off + Pad8 (Links (I).Name_Len + 1);
+      end loop;
+      Put_Offset_LE
+        (Buf, Buffer_Index (Start + 32 + Seg_Len - 16), 1,
+         Write_Length_Size);
+      Put_Offset_LE
+        (Buf, Buffer_Index (Start + 32 + Seg_Len - 8), 16,
+         Write_Length_Size);
+      Last := Start + 32 + Seg_Len - 1;
+      Error := None;
+   end Encode_Heap_Multi;
 
 end Hd5_Spot.Writer;

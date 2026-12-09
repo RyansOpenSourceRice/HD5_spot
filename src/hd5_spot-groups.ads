@@ -14,6 +14,8 @@ with Hd5_Spot.Attributes;
 with Hd5_Spot.Dataset;
 with Hd5_Spot.Stream_File;
 with Hd5_Spot.Symbol; use Hd5_Spot.Symbol;
+with Hd5_Spot.Writer;
+with System;
 
 package Hd5_Spot.Groups is
 
@@ -134,6 +136,54 @@ package Hd5_Spot.Groups is
       S_Off : Natural;
       Plan  : out Dataset.Chunk_Plan;
       Error : out Error_Kind);
+
+   Max_Write_Groups : constant Positive := Hd5_Spot.Writer.Max_Write_Groups;
+   Max_Write_Datasets : constant Positive :=
+     Hd5_Spot.Writer.Max_Write_Datasets;
+
+   type Group_Name is record
+      Len  : Natural;
+      Text : String (1 .. 256);
+   end record;
+
+   type Group_Name_Array is
+     array (Positive range 1 .. Max_Write_Groups) of Group_Name;
+
+   --  One dataset to write: full Path (parent "" means root),
+   --  header fields as in Create_Dataset_File, Data_Addr/Len for
+   --  the streamed value (each at most Max_Read_Chunk).
+   type Dataset_Spec is record
+      Path_Len  : Natural;
+      Path      : String (1 .. 256);
+      Rank      : Natural;
+      Dims      : Dataset.Dim_Array;
+      D_Class   : Unsigned_8;
+      D_Flags   : Unsigned_8;
+      D_Size    : Natural;
+      Data_Addr : System.Address;
+      Data_Len  : Unsigned_64;
+   end record;
+
+   type Dataset_Spec_Array is
+     array (Positive range 1 .. Max_Write_Datasets) of Dataset_Spec;
+
+   --  Create a new file with nested groups and contiguous datasets:
+   --  v2 superblock, one object header per group (B-tree, SNOD,
+   --  heap sized for its links), one v1 dataset header per dataset,
+   --  then each value streamed from its Data_Addr. Group_Paths
+   --  exclude root; dataset parents auto-create intermediate groups
+   --  (h5py norm). Children sort by name bytes; empty groups,
+   --  over-cap links, and metadata above Max_Write_Meta are
+   --  Unsupported. Values above Max_Read_Chunk are No_Space.
+   --  Existing files are truncated; partial files may remain on
+   --  Io_Error.
+   procedure Create_Multi_File
+     (File_Path  : String;
+      N_Groups   : Natural;
+      Groups     : Group_Name_Array;
+      N_Datasets : Natural;
+      Datasets   : Dataset_Spec_Array;
+      Error      : out Error_Kind);
 
    --  Create a new single-dataset file: v2 superblock, root group
    --  with one link (Name, no slashes), contiguous dataset, then

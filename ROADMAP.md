@@ -4,7 +4,7 @@ Silver is the starting point, not the end state. Tests ship from day one.
 Each entry below moves the contract in `SPECIFICATION.md` and records the
 delta in `CHANGELOG.md` in the same change.
 
-## Works today (v0.6.2)
+## Works today (v0.7.0)
 
 - Superblock parse: versions 0/2/3, sizes of offsets/lengths 2/4/8.
   Superblock v2 write with Jenkins checksum.
@@ -20,21 +20,25 @@ delta in `CHANGELOG.md` in the same change.
   local heap, path resolution, bounded listing.
 - Attribute reads: message 0x000C v1/v2/v3, scalar LE integer/float
   values; listing, size query, exact-size value reads.
-- Single-dataset file creation (v2 superblock, one-link group,
-  contiguous dataset, streamed value), verified by h5dump/h5ls/h5py
-  and a byte-identical read-back.
+- Multi-dataset nested-group file creation (v2 superblock, one
+  header per group, B-tree/SNOD/heap per group, contiguous
+  datasets, streamed values), verified by h5dump/h5ls/h5py and a
+  byte-identical read-back plus the differential compat oracle
+  (Ada/C/h5py producers crossed with our/h5dump/h5py readers).
 - Streaming element reads, `read_dataset` and `read_attr` to stdout,
   `write_dataset` to new files.
 - C API: `hd5_open`, `hd5_close`, `hd5_read_at`, `hd5_superblock`,
   `hd5_last_error`, `hd5_list_names`, `hd5_list_attrs`,
-  `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`
-  (+ `include/hd5_spot.h`).
-- AUnit suites (49 routines) via `alr test`; E2E oracle
+  `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`,
+  `hd5_write_multi_file` (+ `include/hd5_spot.h`).
+- AUnit suites (53 routines) via `alr test`; E2E oracle
   (`tests/e2e_oracle.sh`) green against `h5import` + `h5py` fixtures
   plus our own written files, h5import chunked fixtures, and h5py
   single/multi rank-1/rank-2 chunked fixtures plus shuffle,
   deflate, and shuffle+deflate fixtures with a fletcher32
-  refusal.
+  refusal, plus multi-dataset nested-group writes.
+- Differential compat oracle (`tests/compat.sh`, CI `compat` job)
+  green: Ada/C/h5py producers crossed with our/h5dump/h5py readers.
 - `gnatprove --mode=silver --level=2 --checks-as-errors=on` clean.
 
 ## Does NOT work yet (explicit non-goals for v0.1.0)

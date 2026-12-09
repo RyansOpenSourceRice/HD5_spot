@@ -12,13 +12,15 @@ is SPARK Silver plus tests — not the end state.
 > **Early-build notice.** This repository is under active construction.
 > It reads a subset (superblock versions 0/2/3, contiguous little-endian
 > integer/float datasets, scalar little-endian integer/float attributes,
-> old-style groups) through a streaming API, writes single
-> contiguous little-endian integer/float datasets, and reads
+> old-style groups) through a streaming API, writes nested
+> multi-dataset files (8 groups / 8 datasets / 16 KiB metadata caps)
+> of contiguous little-endian integer/float datasets, and reads
 > chunked datasets (single leaf B-tree, exact division, 64-chunk cap)
 > with shuffle/deflate filters via the C zlib shim (1 MiB chunk cap).
 > Other filters, compressed,
-> compact, filtered, array/string attributes, dense attribute storage,
-> and multi-dataset files are reported as `Unsupported`, never misread.
+> compact, array/string attributes, dense attribute storage,
+> empty groups, and over-cap files are reported as `Unsupported`,
+> never misread.
 > See `ROADMAP.md` for what works, what does not, and what is planned.
 
 ## Why this shape
@@ -32,7 +34,8 @@ is SPARK Silver plus tests — not the end state.
   anything with a 64-bit Ada toolchain is expected to work.
 - **C-callable.** `Hd5_Spot.C_API` exports `hd5_open`, `hd5_close`,
   `hd5_read_at`, `hd5_superblock`, `hd5_list_names`, `hd5_list_attrs`,
-  `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`, and
+  `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`,
+  `hd5_write_multi_file`, and
   `hd5_last_error` with a stable error-code ABI (`include/hd5_spot.h`),
   so C programs can call the library without an Ada toolchain. Static
   linking requires the standard `adainit`/`adafinal` pair around use
@@ -43,9 +46,10 @@ is SPARK Silver plus tests — not the end state.
 ```text
 src/        library (Hd5_Spot + Superblock/Dataset/Symbol/Attributes/Groups/Stream_File/Writer/C_API/Filters + c_shim)
 include/    public C header (hd5_spot.h)
-tests/      AUnit suites (Superblock, Streaming, Symbol, Attributes, Writer) + runner (tests.gpr),
-            E2E oracle (e2e_oracle.sh, make_attr_fixtures.py) + C smoke/write (c_smoke.gpr)
-examples/   open_info / read_chunk / stream_sum / list_group / read_dataset / list_attrs / read_attr / write_dataset
+tests/      AUnit suites + runner (tests.gpr),
+            E2E oracle (e2e_oracle.sh), differential compat (compat.sh),
+            C smoke/write (c_smoke.gpr)
+examples/   open_info / read_chunk / stream_sum / list_group / read_dataset / list_attrs / read_attr / write_dataset / write_multi
 ```
 
 ## Build / test / prove

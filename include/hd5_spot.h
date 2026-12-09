@@ -73,6 +73,33 @@ int hd5_attr_size(int handle, const char *obj_path, const char *name,
 int hd5_read_attr(int handle, const char *obj_path, const char *name,
                   void *buf, size_t len);
 
+/* Multi-object write (file-level equivalent of H5Fcreate + H5Gcreate +
+ * H5Dcreate/H5Dwrite for contiguous LE integer/float datasets): v2
+ * superblock, one object header per group (B-tree, SNOD, heap sized
+ * for its links), one v1 dataset header per dataset, then each value
+ * streamed from its data pointer. groups holds ngroups full group
+ * paths (no leading slash, e.g. "grp/sub"; parents auto-create like
+ * h5py); datasets holds ndatasets specs in any order (children sort
+ * by name bytes). dtype_class is 0 (signed int), 1 (float),
+ * 2 (unsigned int); each len must equal its exact product and be at
+ * most 1 MiB (HD5_NO_SPACE above). Empty groups, over-cap links, and
+ * metadata above 16 KiB report HD5_UNSUPPORTED. Existing files are
+ * truncated; partial files may remain on HD5_IO_ERROR. */
+struct hd5_dataset_spec {
+  const char *path;
+  int rank;
+  unsigned long long dims[8];
+  int dtype_class;
+  int dtype_size;
+  const void *data;
+  unsigned long long len;
+};
+
+int hd5_write_multi_file(const char *file,
+                         const char *const *groups, size_t ngroups,
+                         const struct hd5_dataset_spec *datasets,
+                         size_t ndatasets);
+
 /* Create a new file with one contiguous dataset: v2 superblock, root
  * group with one link (name, no slashes), then len value bytes
  * streamed from data. dims holds rank current sizes; dtype_class is

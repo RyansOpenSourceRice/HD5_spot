@@ -106,6 +106,34 @@ package Hd5_Spot.C_API is
       Len      : size_t) return int;
    pragma Export (C, Hd5_Read_Attr, "hd5_read_attr");
 
+   --  Multi-object write: one C struct per dataset (path, rank,
+   --  dims[8], dtype class/size, data/len). File-level equivalent
+   --  of H5Fcreate + H5Gcreate + H5Dcreate/H5Dwrite for contiguous
+   --  LE integer/float datasets with nested groups (single-shot;
+   --  values stream per dataset, each at most 1 MiB).
+   type C_Dims_Array is
+     array (0 .. 7) of aliased unsigned_long_long;
+   pragma Convention (C, C_Dims_Array);
+
+   type C_Dataset_In is record
+      Path        : Interfaces.C.Strings.chars_ptr;
+      Rank        : int;
+      Dims        : C_Dims_Array;
+      Dtype_Class : int;
+      Dtype_Size  : int;
+      Data        : System.Address;
+      Len         : unsigned_long_long;
+   end record;
+   pragma Convention (C, C_Dataset_In);
+
+   function Hd5_Write_Multi_File
+     (File     : Interfaces.C.Strings.chars_ptr;
+      Groups   : System.Address;
+      Ngroups  : size_t;
+      Datasets : System.Address;
+      Ndatasets : size_t) return int;
+   pragma Export (C, Hd5_Write_Multi_File, "hd5_write_multi_file");
+
    --  Create a new file with one contiguous dataset: v2 superblock,
    --  root group with one link (Name, no slashes), then Len value
    --  bytes streamed from Data. Dims holds Rank current sizes;
