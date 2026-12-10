@@ -8,7 +8,9 @@
 # attribute, and filtered-chunk files (h5py uses libver='earliest'),
 # plus a libver='latest' modern-format matrix (object header v2,
 # compact links, dataspace v2, filter v2, single-chunk and fixed-array
-# indexes). Consumers: our read_dataset/list_group, h5dump/h5ls, h5py.
+# indexes, dense groups/attributes). Consumers: our
+# read_dataset/list_group, h5dump/h5ls, h5py, and the C streaming
+# count.
 # Values must be identical across every producer and every reader;
 # Ada/C files must also be byte-identical.
 # Needs: h5dump h5ls alr gprbuild gcc-able toolchain, python3+h5py.
@@ -370,6 +372,56 @@ PYLAT
   fi
 else
   echo "skip: python3+h5py absent, latest-format compat skipped"
+fi
+
+# ---- 8. dense group/attribute storage (h5py latest) ----------------
+if python3 -c "import h5py" >/dev/null 2>&1; then
+  python3 - "$TMP/dense_ref.h5" <<'PYDEN'
+import h5py, numpy as np, sys
+with h5py.File(sys.argv[1], "w", libver="latest") as f:
+    t = f.create_dataset("t", data=np.arange(2, dtype="<i4"))
+    g = f.create_group("g")
+    for i in range(12):
+        g["d%02d" % i] = t
+    d = f.create_dataset("d", data=np.arange(4, dtype="<i4"))
+    for i in range(12):
+        d.attrs["a%02d" % i] = np.int32(i)
+PYDEN
+  "$BIN/list_group" "$TMP/dense_ref.h5" /g | LC_ALL=C sort > "$TMP/got_dense_g.txt"
+  python3 -c "import h5py; print('\n'.join(sorted(h5py.File('$TMP/dense_ref.h5','r')['g'].keys())))" > "$TMP/want_dense_g.txt"
+  if cmp -s "$TMP/got_dense_g.txt" "$TMP/want_dense_g.txt"; then
+    ok "our/h5py agree dense group names"
+  else
+    no "our/h5py agree dense group names"
+  fi
+  "$BIN/list_attrs" "$TMP/dense_ref.h5" /d | LC_ALL=C sort > "$TMP/got_dense_a.txt"
+  python3 -c "import h5py; print('\n'.join(sorted(h5py.File('$TMP/dense_ref.h5','r')['d'].attrs.keys())))" > "$TMP/want_dense_a.txt"
+  if cmp -s "$TMP/got_dense_a.txt" "$TMP/want_dense_a.txt"; then
+    ok "our/h5py agree dense attribute names"
+  else
+    no "our/h5py agree dense attribute names"
+  fi
+  for P in /g/d07 /d; do
+    "$BIN/read_dataset" "$TMP/dense_ref.h5" "$P" > "$TMP/got_dense.bin" 2>/dev/null || {
+      no "our dense read $P runs"
+      continue
+    }
+    python3 -c "import h5py,sys; f=h5py.File('$TMP/dense_ref.h5','r'); sys.stdout.buffer.write(f['$P'][...].tobytes())" > "$TMP/want_dense.bin" 2>/dev/null || {
+      no "h5py dense read $P runs"
+      continue
+    }
+    if cmp -s "$TMP/got_dense.bin" "$TMP/want_dense.bin"; then
+      ok "our/h5py agree dense $P"
+    else
+      no "our/h5py agree dense $P"
+    fi
+  done
+  if "$BIN/e2e_c_dense" names "$TMP/dense_ref.h5" /g 12 &&
+     "$BIN/e2e_c_dense" attrs "$TMP/dense_ref.h5" /d 12; then
+    ok "C API dense streaming count"
+  else
+    no "C API dense streaming count"
+  fi
 fi
 
 echo "compat: $pass passed, $fail failed"

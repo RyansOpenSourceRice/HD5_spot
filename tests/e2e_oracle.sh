@@ -2,10 +2,11 @@
 # Copyright 2026 Ryan
 # SPDX-License-Identifier: Apache-2.0
 #
-# End-to-end oracle for hd5_spot v0.11.0: build fixtures with h5import
-# and h5py (including libver='latest' version-2 headers, compact
-# links, modern chunk indexes and checksums), then check list_group /
-# read_dataset / list_attrs / read_attr against h5ls / h5dump / h5py.
+# End-to-end oracle for hd5_spot v0.12.0: build fixtures with h5import
+# and h5py (including libver='latest' version-2 headers, compact and
+# dense links/attributes, modern chunk indexes and checksums), then
+# check list_group / read_dataset / list_attrs / read_attr and the C
+# streaming count against h5ls / h5dump / h5py.
 # Needs: h5import h5dump h5ls alr gprbuild gcc-able toolchain,
 #        python3 with h5py (attribute fixtures only).
 # Skips gracefully (exit 0) when the HDF5 tools are absent.
@@ -604,6 +605,29 @@ with h5py.File(tmp + "/dense.h5", "w", libver="latest") as f:
 with h5py.File(tmp + "/soft.h5", "w", libver="latest") as f:
     f.create_dataset("d", data=np.arange(4, dtype="<i4"))
     f["s"] = h5py.SoftLink("/d")
+    g = f.create_group("sg")
+    for i in range(11):
+        g.create_dataset("n%d" % i, data=np.arange(2, dtype="<i4"))
+    g["soft"] = h5py.SoftLink("/d")
+with h5py.File(tmp + "/dense_big.h5", "w", libver="latest") as f:
+    t = f.create_dataset("t", data=np.arange(2, dtype="<i4"))
+    big = f.create_group("big")
+    for i in range(30000):
+        big["l%05d" % i] = t
+    nested = f.create_group("nested")
+    for i in range(20000):
+        nested["name_%015d" % i] = t
+    da = f.create_dataset("da", data=np.arange(4, dtype="<i4"))
+    for i in range(1000):
+        da.attrs["a%04d" % i] = np.int32(i)
+    da.attrs["bigstr"] = np.bytes_(b"x" * 100000)
+    og = f.create_group("og", track_order=True)
+    for i in range(12):
+        og["n%02d" % i] = t
+    oda = f.create_dataset("oda", data=np.arange(4, dtype="<i4"),
+                           track_order=True)
+    for i in range(12):
+        oda.attrs["a%02d" % i] = np.int32(i)
 with h5py.File(tmp + "/latest_contig.h5", "w", libver="latest") as f:
     f.create_dataset("d", data=np.arange(6, dtype="<i4"))
 PYFI
@@ -673,15 +697,115 @@ PYCK
     no "latest root attribute value"
   fi
 
-  if "$BIN/list_group" "$TMP/dense.h5" /dense 2>&1 | grep -q UNSUPPORTED; then
-    ok "dense group refused"
+  "$BIN/list_group" "$TMP/dense.h5" /dense | LC_ALL=C sort > "$TMP/got_dense.txt"
+  printf 'd0\nd1\nd10\nd11\nd2\nd3\nd4\nd5\nd6\nd7\nd8\nd9\n' > "$TMP/want_dense.txt"
+  if cmp -s "$TMP/got_dense.txt" "$TMP/want_dense.txt"; then
+    ok "dense group listing"
   else
-    no "dense group refused"
+    no "dense group listing"
   fi
-  if "$BIN/list_attrs" "$TMP/dense.h5" /dattr 2>&1 | grep -q UNSUPPORTED; then
-    ok "dense attributes refused"
+  "$BIN/read_dataset" "$TMP/dense.h5" /dense/d7 > "$TMP/got_dense_d7.bin"
+  if [ "$(od -An -tx1 "$TMP/got_dense_d7.bin" | tr -d ' \n')" = "0000000001000000" ]; then
+    ok "dense group target read"
   else
-    no "dense attributes refused"
+    no "dense group target read"
+  fi
+  "$BIN/list_attrs" "$TMP/dense.h5" /dattr | LC_ALL=C sort > "$TMP/got_dattrs.txt"
+  printf 'a0\na1\na10\na11\na2\na3\na4\na5\na6\na7\na8\na9\n' > "$TMP/want_dattrs.txt"
+  if cmp -s "$TMP/got_dattrs.txt" "$TMP/want_dattrs.txt"; then
+    ok "dense attribute listing"
+  else
+    no "dense attribute listing"
+  fi
+  if "$BIN/read_attr" "$TMP/dense.h5" /dattr a7 | od -An -tx1 |
+       tr -d ' \n' | grep -q '^07000000$'; then
+    ok "dense attribute value"
+  else
+    no "dense attribute value"
+  fi
+  if "$BIN/list_group" "$TMP/soft.h5" /sg 2>&1 | grep -q UNSUPPORTED; then
+    ok "dense soft link refused"
+  else
+    no "dense soft link refused"
+  fi
+  cp "$TMP/dense.h5" "$TMP/corrupt_heap.h5"
+  python3 - "$TMP/corrupt_heap.h5" <<'PYCHEAP'
+import sys
+d = bytearray(open(sys.argv[1], "rb").read())
+i = 0
+while True:
+    i = d.find(b"FHDB", i)
+    if i < 0:
+        break
+    d[i + 18] ^= 0xFF
+    i += 4
+open(sys.argv[1], "wb").write(d)
+PYCHEAP
+  if "$BIN/list_group" "$TMP/corrupt_heap.h5" /dense 2>&1 |
+       grep -q BAD_CHECKSUM; then
+    ok "corrupt fractal heap block refused"
+  else
+    no "corrupt fractal heap block refused"
+  fi
+  cp "$TMP/dense.h5" "$TMP/corrupt_btree.h5"
+  python3 - "$TMP/corrupt_btree.h5" <<'PYCHEAP2'
+import sys
+d = bytearray(open(sys.argv[1], "rb").read())
+i = d.find(b"BTLF")
+d[i + 7] ^= 0xFF
+open(sys.argv[1], "wb").write(d)
+PYCHEAP2
+  if "$BIN/list_group" "$TMP/corrupt_btree.h5" /dense 2>&1 |
+       grep -q BAD_CHECKSUM; then
+    ok "corrupt v2 B-tree node refused"
+  else
+    no "corrupt v2 B-tree node refused"
+  fi
+  if "$BIN/e2e_c_dense" names "$TMP/dense_big.h5" /big 30000; then
+    ok "30000-link streaming count + listing"
+  else
+    no "30000-link streaming count + listing"
+  fi
+  if "$BIN/e2e_c_dense" names "$TMP/dense_big.h5" /nested 20000; then
+    ok "nested indirect heap streaming"
+  else
+    no "nested indirect heap streaming"
+  fi
+  if "$BIN/e2e_c_dense" attrs "$TMP/dense_big.h5" /da 1001; then
+    ok "1001-attribute streaming"
+  else
+    no "1001-attribute streaming"
+  fi
+  if "$BIN/read_dataset" "$TMP/dense_big.h5" /big/l29999 > "$TMP/got_big_last.bin" &&
+     [ "$(od -An -tx1 "$TMP/got_big_last.bin" | tr -d ' \n')" = "0000000001000000" ]; then
+    ok "deep B-tree lookup (30000th link)"
+  else
+    no "deep B-tree lookup (30000th link)"
+  fi
+  if "$BIN/read_attr" "$TMP/dense_big.h5" /da a0999 | od -An -tx1 |
+       tr -d ' \n' | grep -q '^e7030000$'; then
+    ok "deep attribute lookup (1000th attribute)"
+  else
+    no "deep attribute lookup (1000th attribute)"
+  fi
+  if "$BIN/read_attr" "$TMP/dense_big.h5" /da bigstr 2>&1 |
+       grep -q UNSUPPORTED; then
+    ok "huge attribute located, value refused"
+  else
+    no "huge attribute located, value refused"
+  fi
+  "$BIN/list_group" "$TMP/dense_big.h5" /og | LC_ALL=C sort > "$TMP/got_og.txt"
+  printf 'n00\nn01\nn02\nn03\nn04\nn05\nn06\nn07\nn08\nn09\nn10\nn11\n' > "$TMP/want_og.txt"
+  if cmp -s "$TMP/got_og.txt" "$TMP/want_og.txt"; then
+    ok "creation-order dense group listing"
+  else
+    no "creation-order dense group listing"
+  fi
+  if "$BIN/read_attr" "$TMP/dense_big.h5" /oda a05 | od -An -tx1 |
+       tr -d ' \n' | grep -q '^05000000$'; then
+    ok "creation-order dense attribute value"
+  else
+    no "creation-order dense attribute value"
   fi
   if "$BIN/list_group" "$TMP/soft.h5" / 2>&1 | grep -q UNSUPPORTED; then
     ok "soft link refused"

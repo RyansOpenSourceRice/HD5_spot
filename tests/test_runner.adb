@@ -16,6 +16,7 @@ with Attribute_Cases;
 with Writer_Cases;
 with Chunked_Cases;
 with V2_Cases;
+with Dense_Cases;
 
 procedure Test_Runner is
    function Suite return Access_Test_Suite is
@@ -28,6 +29,7 @@ procedure Test_Runner is
       S.Add_Test (Writer_Cases.Suite);
       S.Add_Test (Chunked_Cases.Suite);
       S.Add_Test (V2_Cases.Suite);
+      S.Add_Test (Dense_Cases.Suite);
       return S;
    end Suite;
 

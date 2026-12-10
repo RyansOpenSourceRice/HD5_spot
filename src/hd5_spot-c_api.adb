@@ -198,10 +198,15 @@ package body Hd5_Spot.C_API is
       Head   : Byte_Buffer (1 .. Buffer_Index (512));
       Super  : Hd5_Spot.Superblock.Superblock_View;
       H_Addr : File_Offset;
-      Links  : Hd5_Spot.Groups.Link_Array;
-      Found  : Natural;
+      C      : Hd5_Spot.Groups.Link_Cursor;
+      Dense  : Boolean;
+      Total  : Unsigned_64;
       E      : Error_Kind;
       Dst_Off : Storage_Offset := 0;
+      Name   : String (1 .. 256);
+      NL     : Natural;
+      Tgt    : File_Offset;
+      Written : Unsigned_64 := 0;
    begin
       if Path = Null_Ptr or else Buf = System.Null_Address
         or else Count = null
@@ -236,10 +241,10 @@ package body Hd5_Spot.C_API is
             Super.Size_Of_Offsets, Super.Size_Of_Lengths,
             Value (Path), H_Addr, E);
          if E = None then
-            Hd5_Spot.Groups.List_Group
+            Hd5_Spot.Groups.Open_Links
               (Hd5_Spot.Stream_File.Handle (H), H_Addr,
                Super.Size_Of_Offsets, Super.Size_Of_Lengths,
-               Links, Found, E);
+               C, Dense, Total, E);
          end if;
       exception
          when others =>
@@ -249,24 +254,86 @@ package body Hd5_Spot.C_API is
       if E /= None then
          return To_C_Error (E);
       end if;
-      Count.all := int (Found);
-      for I in 1 .. Found loop
+
+      if not Dense then
          declare
-            Need : constant Storage_Offset :=
-              Storage_Offset (Links (I).Len) + 1;
+            Links : Hd5_Spot.Groups.Link_Array;
+            Found : Natural;
+         begin
+            begin
+               Hd5_Spot.Groups.List_Group
+                 (Hd5_Spot.Stream_File.Handle (H), H_Addr,
+                  Super.Size_Of_Offsets, Super.Size_Of_Lengths,
+                  Links, Found, E);
+            exception
+               when others =>
+                  E := Io_Error;
+            end;
+            Note (E);
+            if E /= None then
+               return To_C_Error (E);
+            end if;
+            Count.all := int (Found);
+            for I in 1 .. Found loop
+               declare
+                  Need : constant Storage_Offset :=
+                    Storage_Offset (Links (I).Len) + 1;
+               begin
+                  if Dst_Off + Need > Storage_Offset (Cap) then
+                     return HD5_NO_SPACE;
+                  end if;
+                  for Cc in 1 .. Links (I).Len loop
+                     U8_Overlay.To_Pointer
+                       (Buf + Dst_Off + Storage_Offset (Cc - 1)).all :=
+                         Character'Pos (Links (I).Name (Cc));
+                  end loop;
+                  U8_Overlay.To_Pointer (Buf + Dst_Off + Need - 1).all := 0;
+                  Dst_Off := Dst_Off + Need;
+               end;
+            end loop;
+            return HD5_OK;
+         end;
+      end if;
+
+      if Total > Unsigned_64 (int'Last) then
+         Note (Unsupported);
+         return HD5_UNSUPPORTED;
+      end if;
+      Count.all := int (Total);
+      loop
+         begin
+            Hd5_Spot.Groups.Next_Link
+              (Hd5_Spot.Stream_File.Handle (H), C, Name, NL, Tgt, E);
+         exception
+            when others =>
+               E := Io_Error;
+         end;
+         if E = Not_Found then
+            exit;
+         elsif E /= None then
+            Note (E);
+            return To_C_Error (E);
+         end if;
+         declare
+            Need : constant Storage_Offset := Storage_Offset (NL) + 1;
          begin
             if Dst_Off + Need > Storage_Offset (Cap) then
                return HD5_NO_SPACE;
             end if;
-            for C in 1 .. Links (I).Len loop
+            for Cc in 1 .. NL loop
                U8_Overlay.To_Pointer
-                 (Buf + Dst_Off + Storage_Offset (C - 1)).all :=
-                   Character'Pos (Links (I).Name (C));
+                 (Buf + Dst_Off + Storage_Offset (Cc - 1)).all :=
+                   Character'Pos (Name (Cc));
             end loop;
             U8_Overlay.To_Pointer (Buf + Dst_Off + Need - 1).all := 0;
             Dst_Off := Dst_Off + Need;
+            Written := Written + 1;
          end;
       end loop;
+      if Written /= Total then
+         Note (Truncated);
+         return HD5_TRUNCATED;
+      end if;
       return HD5_OK;
    end Hd5_List_Names;
 
@@ -281,10 +348,14 @@ package body Hd5_Spot.C_API is
       Head   : Byte_Buffer (1 .. Buffer_Index (512));
       Super  : Hd5_Spot.Superblock.Superblock_View;
       H_Addr : File_Offset;
-      Attrs  : Hd5_Spot.Attributes.Attr_Name_Array;
-      Found  : Natural;
+      C      : Hd5_Spot.Groups.Attr_Cursor;
+      Dense  : Boolean;
+      Total  : Unsigned_64;
       E      : Error_Kind;
       Dst_Off : Storage_Offset := 0;
+      Name   : String (1 .. 256);
+      NL     : Natural;
+      Written : Unsigned_64 := 0;
    begin
       if Obj_Path = Null_Ptr or else Buf = System.Null_Address
         or else Count = null
@@ -319,10 +390,10 @@ package body Hd5_Spot.C_API is
             Super.Size_Of_Offsets, Super.Size_Of_Lengths,
             Value (Obj_Path), H_Addr, E);
          if E = None then
-            Hd5_Spot.Groups.List_Attributes
+            Hd5_Spot.Groups.Open_Attributes
               (Hd5_Spot.Stream_File.Handle (H), H_Addr,
                Super.Size_Of_Offsets, Super.Size_Of_Lengths,
-               Attrs, Found, E);
+               C, Dense, Total, E);
          end if;
       exception
          when others =>
@@ -332,24 +403,86 @@ package body Hd5_Spot.C_API is
       if E /= None then
          return To_C_Error (E);
       end if;
-      Count.all := int (Found);
-      for I in 1 .. Found loop
+
+      if not Dense then
          declare
-            Need : constant Storage_Offset :=
-              Storage_Offset (Attrs (I).Len) + 1;
+            Attrs : Hd5_Spot.Attributes.Attr_Name_Array;
+            Found : Natural;
+         begin
+            begin
+               Hd5_Spot.Groups.List_Attributes
+                 (Hd5_Spot.Stream_File.Handle (H), H_Addr,
+                  Super.Size_Of_Offsets, Super.Size_Of_Lengths,
+                  Attrs, Found, E);
+            exception
+               when others =>
+                  E := Io_Error;
+            end;
+            Note (E);
+            if E /= None then
+               return To_C_Error (E);
+            end if;
+            Count.all := int (Found);
+            for I in 1 .. Found loop
+               declare
+                  Need : constant Storage_Offset :=
+                    Storage_Offset (Attrs (I).Len) + 1;
+               begin
+                  if Dst_Off + Need > Storage_Offset (Cap) then
+                     return HD5_NO_SPACE;
+                  end if;
+                  for Cc in 1 .. Attrs (I).Len loop
+                     U8_Overlay.To_Pointer
+                       (Buf + Dst_Off + Storage_Offset (Cc - 1)).all :=
+                         Attrs (I).Text (Buffer_Index (Cc));
+                  end loop;
+                  U8_Overlay.To_Pointer (Buf + Dst_Off + Need - 1).all := 0;
+                  Dst_Off := Dst_Off + Need;
+               end;
+            end loop;
+            return HD5_OK;
+         end;
+      end if;
+
+      if Total > Unsigned_64 (int'Last) then
+         Note (Unsupported);
+         return HD5_UNSUPPORTED;
+      end if;
+      Count.all := int (Total);
+      loop
+         begin
+            Hd5_Spot.Groups.Next_Attribute
+              (Hd5_Spot.Stream_File.Handle (H), C, Name, NL, E);
+         exception
+            when others =>
+               E := Io_Error;
+         end;
+         if E = Not_Found then
+            exit;
+         elsif E /= None then
+            Note (E);
+            return To_C_Error (E);
+         end if;
+         declare
+            Need : constant Storage_Offset := Storage_Offset (NL) + 1;
          begin
             if Dst_Off + Need > Storage_Offset (Cap) then
                return HD5_NO_SPACE;
             end if;
-            for C in 1 .. Attrs (I).Len loop
+            for Cc in 1 .. NL loop
                U8_Overlay.To_Pointer
-                 (Buf + Dst_Off + Storage_Offset (C - 1)).all :=
-                   Attrs (I).Text (Buffer_Index (C));
+                 (Buf + Dst_Off + Storage_Offset (Cc - 1)).all :=
+                   Character'Pos (Name (Cc));
             end loop;
             U8_Overlay.To_Pointer (Buf + Dst_Off + Need - 1).all := 0;
             Dst_Off := Dst_Off + Need;
+            Written := Written + 1;
          end;
       end loop;
+      if Written /= Total then
+         Note (Truncated);
+         return HD5_TRUNCATED;
+      end if;
       return HD5_OK;
    end Hd5_List_Attrs;
 
@@ -604,7 +737,6 @@ package body Hd5_Spot.C_API is
       Nattrs    : size_t) return int
    is
       use System.Storage_Elements;
-      use type System.Address;
       type Group_Ptr_Array is
         array (0 .. 7) of aliased Interfaces.C.Strings.chars_ptr;
       package Group_Overlay is

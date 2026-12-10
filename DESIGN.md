@@ -1,4 +1,4 @@
-# DESIGN — hd5_spot v0.11.0
+# DESIGN — hd5_spot v0.12.0
 
 Audience: the next maintainer re-deriving the architecture. `SPECIFICATION.md`
 is the contract; this file is the reasoning. `ROADMAP.md` is the direction.
@@ -459,7 +459,8 @@ changes more than the header prefix:
   fractal-heap/name-index addresses, Group Info (0x000A), and compact
   Link messages (0x0006). An eight-link group spilled into an 81-byte
   `OCHK` block; twelve links switch to dense storage (defined heap
-  and v2 B-tree addresses) and are refused rather than shown empty.
+  and v2 B-tree addresses), which v0.12.0 reads (see below) instead
+  of refusing.
 - Dataspaces are version 2 (`ver, rank, flags, type`), and filter
   pipelines are version 2 for built-ins (id < 256 omits the name
   field; `02 01 | id | flags | nvalues | level`).
@@ -492,6 +493,67 @@ and is a later milestone. A cold gate after v0.11.0: flow 388
 checks, Silver 2,669 checks, zero unproved, HD5-toolchain peak RSS
 2.2 GiB (hard 6 GiB cap; the script's own sampler also counted a
 concurrent unrelated proof job, so the HD5-only figure is reported).
+
+## Dense storage: measured facts and layering (v0.12.0)
+
+Dense groups and attributes share one infrastructure: a fractal heap
+for the records and a version-2 B-tree for the name index. The
+reference output was measured with h5py 3.16 / HDF5 2.0 and
+`h5debug`, then pinned by the AUnit vectors:
+
+- A type-5 (link name) record is 11 bytes: 4-byte Jenkins name hash +
+  7-byte heap ID. A type-8 (attribute name) record is 17 bytes:
+  8-byte heap ID + 1-byte message flags + 4-byte creation order +
+  4-byte name hash. A type-1 (huge object) record is 24 bytes at
+  8-byte offsets/lengths: address + length + huge ID.
+- The heap header is 146 bytes, not 143/139: Maximum Heap Size and
+  Starting Rows are 2-byte fields, the root address follows at 132,
+  and Current Rows is 2 bytes at 140. Direct-block offset width is
+  `ceil(MaximumHeapBits / 8)` (4 bytes for the 32-bit group heap,
+  5 bytes for the 40-bit attribute heap), which also fixes the
+  direct/indirect block header sizes (21 and 22 bytes for the two
+  measured heaps). A direct block checksum covers the whole block
+  with the four checksum bytes treated as zero, exactly like
+  libhdf5; a v2 B-tree node checksum covers the used records and
+  pointers, not the allocated node size (a 512-byte node with five
+  records and six child triplets places its checksum at byte 127,
+  not 508).
+- Version-2 B-tree internal nodes store real records, not duplicated
+  separators, so in-order traversal emits `child 0, record 0,
+  child 1, ...`. Child record-count widths and total-record widths
+  are derived: node 512 / record 11 gives leaf/twig/root capacities
+  45/24/22, and a depth-2 root uses 1-byte child counts and 2-byte
+  totals. Node 512 / record 17 gives 29/18.
+- The doubling table's first two rows are the starting block size
+  and later rows double; row base is `width * start * 2^(row-1)`.
+  A 20,000-link group with 20-character names (about 620 KB of heap
+  objects) crossed the nine-direct-row ceiling and populated a
+  nested indirect block at row 9 (base 524,288, seven rows, block
+  size 131,072), which the reader follows.
+
+Layering keeps the proof bounded: `Hd5_Spot.V2_Btree` and
+`Hd5_Spot.Fractal_Heap` are pure SPARK-On parsers; `Hd5_Spot.Dense`
+is the SPARK-Off cursor that reads nodes/blocks and resolves heap
+IDs; `Groups` dispatches compact, dense, and symbol-table storage.
+Name lookup computes the Jenkins hash, descends the type-5/type-8
+index without scanning, verifies the actual name bytes, and only
+falls back to an equal-hash scan on a real collision. `List_Group`
+and `List_Attributes` remain bounded convenience arrays; the cursor
+pair and the C listing calls stream, so link/attribute counts are
+not capped.
+
+Scale is exercised by the E2E oracle: 30,000 links (depth-3 name
+index), 20,000 links with a nested indirect heap, 1,001 dense
+attributes, and a 100 KB huge attribute object. The C API lists
+30,000 names and 1,001 attributes through `e2e_c_dense`, checking
+both `HD5_NO_SPACE` with the exact total and a full successful
+listing.
+
+A cold gate after v0.12.0: flow 521 checks, Silver 3,248 checks,
+zero unproved, peak engine RSS 4.4 GiB under the hard 6 GiB cap.
+The proof cost grew because the new pure parsers add per-field
+checks on file-derived sizes; the strong contracts keep the
+traversal in the SPARK-Off cursor out of the proof.
 
 ## Why compat is differential against h5py and hdf5-tools
 

@@ -4,7 +4,7 @@ Silver is the starting point, not the end state. Tests ship from day one.
 Each entry below moves the contract in `SPECIFICATION.md` and records the
 delta in `CHANGELOG.md` in the same change.
 
-## Works today (v0.11.0)
+## Works today (v0.12.0)
 
 - Superblock parse: versions 0/2/3, sizes of offsets/lengths 2/4/8.
   Superblock v2 write with Jenkins checksum.
@@ -19,12 +19,20 @@ delta in `CHANGELOG.md` in the same change.
   the C `zlib` shim (pipeline v1 and v2, mask zero, 1 MiB logical
   chunk cap), dataset locate with a validated chunk map plus stored
   sizes.
-- Group traversal: old-style symbol-table/B-tree v1/SNOD/local heap,
-  plus new-style compact Link Info + Group Info + hard Link messages
-  (OCHK-aware); dense storage and soft/external links refused.
+- Group traversal: old-style symbol-table/B-tree v1/SNOD/local heap;
+  new-style compact Link Info + Group Info + hard Link messages
+  (OCHK-aware); and dense storage through the fractal heap + v2
+  B-tree name index (type 5). Dense iteration streams without a
+  count cap via cursors, and path lookup descends by Jenkins hash;
+  `List_Group` stays a bounded 256-link convenience array. Soft/
+  external links and filtered heaps are refused.
 - Attribute reads: message 0x000C v1/v2/v3 (v3 9-byte header), scalar
-  LE integer/float values with v1/v2 scalar dataspaces; listing, size
-  query, exact-size value reads; dense Attribute Info refused.
+  LE integer/float values with v1/v2 scalar dataspaces; compact and
+  dense storage. Dense attributes stream without a count cap through
+  the heap + type-8 name index, including creation-order-tracked
+  sets; huge attribute objects are named/located and their values
+  stay `Unsupported`. `List_Attributes` is a bounded 64-entry
+  convenience array.
 - Multi-dataset nested-group file creation (v2 superblock, one
   header per group, B-tree/SNOD/heap per group, contiguous
   datasets, streamed values), verified by h5dump/h5ls/h5py and a
@@ -52,22 +60,24 @@ delta in `CHANGELOG.md` in the same change.
   `hd5_last_error`, `hd5_list_names`, `hd5_list_attrs`,
   `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`,
   `hd5_write_multi_file` (+ `include/hd5_spot.h`).
-- AUnit suites (73 routines) via `alr test`; E2E oracle
-  (`tests/e2e_oracle.sh`, 84 checks) green against `h5import` +
+- AUnit suites (81 routines) via `alr test`; E2E oracle
+  (`tests/e2e_oracle.sh`, 97 checks) green against `h5import` +
   `h5py` fixtures, our own written files, chunked/filtered fixtures,
   and `libver='latest'` fixtures (v2 headers, compact/OCHK groups,
   track-order/times, dataspace/filter v2, Single Chunk and Fixed
-  Array, compact attributes, dense/soft refusals, corrupted
-  checksums).
-- Differential compat oracle (`tests/compat.sh`, 74 checks, CI
-  `compat` job) green: Ada/C/h5py producers (including latest-format)
-  crossed with our/h5dump/h5py readers.
+  Array, compact/dense groups up to 30,000 links with nested indirect
+  heaps, 1,001 dense attributes, a huge attribute, corrupted heap/
+  B-tree checksums).
+- Differential compat oracle (`tests/compat.sh`, 79 checks, CI
+  `compat` job) green: Ada/C/h5py producers (including latest-format
+  and dense storage) crossed with our/h5dump/h5py readers, plus the
+  C streaming-count check.
 - `gnatprove --mode=silver --level=2 --checks-as-errors=on` clean.
 
 ## Does NOT work yet
 
-Compact datasets, dense (fractal-heap) groups and attributes,
-extensible-array/v2-B-tree chunk indexes, big-endian data,
+Compact datasets, dense (fractal-heap) **writes**, filtered fractal
+heaps, extensible-array/v2-B-tree chunk indexes, big-endian data,
 variable-length/compound/enum datatypes, attributes on existing
 files, and symbolic links. Reads of unsupported structures return
 `Unsupported`, never a misread; the writer refuses them before
@@ -97,15 +107,15 @@ emitting a byte.
 - **Shared datatype/dataspace references** inside attribute
   messages.
 
-### Read coverage still to come (v0.12.0+)
+### Read coverage still to come (v0.13.0+)
 
 Each of these is one milestone, promoted from `Unsupported` only
 with its own oracle fixtures:
 
-- **Dense groups and attributes**: fractal-heap direct/indirect
-  blocks plus version-2 B-trees, so Link Info and Attribute Info
-  with defined heap addresses become readable. Fixtures: h5py groups
-  with more than 8 links and objects with more than 8 attributes.
+- **Dense storage writes**: fractal-heap direct/indirect block
+  emission plus version-2 B-tree insertion (v1 gap).
+- **Old-style group streaming**: `List_Group` still caps symbol-table
+  groups at 256 links; dense groups are already uncapped.
 - **Modern chunk indexes beyond Single/Fixed Array**: implicit
   index, extensible arrays (one unlimited dimension), v2 B-trees
   (multiple unlimited dimensions), and paged Fixed Array data
@@ -118,7 +128,7 @@ with its own oracle fixtures:
   references, currently `Unsupported`. Fixtures: h5py committed
   types and shared attribute descriptions.
 
-## Phases (v0.11.0 complete)
+## Phases (v0.12.0 complete)
 
 - v0.5.0: write path (v2 superblock + one contiguous dataset per
   file), layout planner, three structural lessons (K-sized nodes,
@@ -148,9 +158,13 @@ with its own oracle fixtures:
   and checksums, compact new-style groups, dataspace/filter v2,
   Single Chunk and Fixed Array indexes, compact attributes. Dense
   storage and the remaining modern indexes stay `Unsupported`.
-- v0.12.0+: dense groups/attributes (fractal heap + v2 B-tree),
-  remaining chunk indexes (implicit/extensible/v2 B-tree/paged),
-  compact datasets, and shared messages.
+- v0.12.0: dense group/attribute reads — full unfiltered fractal
+  heap (tiny/managed/huge IDs, nested indirect blocks) and version-2
+  B-tree (types 1/5/8, derived pointer widths, arbitrary depth up to
+  64), streaming cursors, hash-directed lookup, uncapped C listing.
+  Dense writes and filtered heaps stay out of scope.
+- v0.13.0: remaining chunk indexes (implicit/extensible/v2 B-tree/
+  paged), compact datasets, and shared messages.
 - v1.0.0: stabilized C ABI, proof level above Silver on the parsing core,
   500 TiB streaming soak tests.
 

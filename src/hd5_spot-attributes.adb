@@ -46,12 +46,12 @@ package body Hd5_Spot.Attributes is
          return;
       end if;
       Flags := Buf (P + 9);
-      Need := 2 + (if (Flags and 16#01#) /= 0 then 8 else 0) + S_Off;
+      Need := 2 + (if (Flags and 16#01#) /= 0 then 2 else 0) + S_Off;
       if M_Size < Need then
          return;
       end if;
       Heap_At := P + 8 + 2
-        + (if (Flags and 16#01#) /= 0 then 8 else 0);
+        + (if (Flags and 16#01#) /= 0 then 2 else 0);
       if Get_Offset_LE (Buf, Heap_At, S_Off)
         /= Undefined_Offset (S_Off)
       then
@@ -624,5 +624,132 @@ package body Hd5_Spot.Attributes is
 
       Error := Not_Found;
    end Find_Value;
+
+   procedure Dense_Info
+     (Buf      : Byte_Buffer;
+      Hdr_Pos  : Buffer_Index;
+      S_Off    : Natural;
+      S_Len    : Natural;
+      Has_Info : out Boolean;
+      Dense    : out Boolean;
+      Heap     : out Unsigned_64;
+      Btree    : out Unsigned_64;
+      Error    : out Error_Kind)
+   is
+      pragma Unreferenced (S_Len);
+      Msg_Count : Unsigned_16;
+      Hdr_Size  : Unsigned_32;
+      Total     : Natural;
+      Hdr_End   : Buffer_Index;
+      P         : Buffer_Index;
+      M_Type    : Unsigned_16;
+      M_Size    : Unsigned_16;
+      F         : Unsigned_8;
+      Base      : Natural;
+      Undefined : constant Unsigned_64 := Undefined_Offset (S_Off);
+   begin
+      Has_Info := False;
+      Dense := False;
+      Heap := Undefined;
+      Btree := Undefined;
+      Error := Bad_Version;
+
+      if Buf (Hdr_Pos) /= 1 then
+         return;
+      end if;
+      Msg_Count := Get_U16_LE (Buf, Hdr_Pos + 2);
+      Hdr_Size := Get_U32_LE (Buf, Hdr_Pos + 8);
+      Error := Unsupported;
+      if Msg_Count = 0 or else Msg_Count > 64 then
+         return;
+      end if;
+      if Hdr_Size > Max_Header_Block - 16 then
+         return;
+      end if;
+      Total := 16 + Natural (Hdr_Size);
+      if Hdr_Pos + Buffer_Index (Total) > Buf'Last + 1 then
+         Error := Truncated;
+         return;
+      end if;
+      Hdr_End := Hdr_Pos + Buffer_Index (Total);
+
+      P := Hdr_Pos + 16;
+      for M in 1 .. 64 loop
+         pragma Loop_Invariant (P >= Hdr_Pos + 16);
+         pragma Loop_Invariant (P <= Hdr_End + 7);
+         exit when M > Natural (Msg_Count);
+         if P + 8 > Hdr_End then
+            Error := Truncated;
+            return;
+         end if;
+         M_Type := Get_U16_LE (Buf, P);
+         M_Size := Get_U16_LE (Buf, P + 2);
+         if M_Type = Msg_Continuation then
+            Error := Unsupported;
+            return;
+         end if;
+         if Natural (M_Size) > Max_Attr_Msg then
+            Error := Unsupported;
+            return;
+         end if;
+         if P + 8 + Natural (M_Size) > Hdr_End then
+            Error := Truncated;
+            return;
+         end if;
+
+         if M_Type = Msg_Attribute_Info then
+            if M_Size < 2 then
+               Error := Bad_Layout;
+               return;
+            end if;
+            if Buf (P + 8) /= 0 then
+               Error := Bad_Version;
+               return;
+            end if;
+            F := Buf (P + 9);
+            Base := Natural (P + 8) + 2;
+            if (F and 16#01#) /= 0 then
+               Base := Base + 2;
+            end if;
+            declare
+               Need : constant Natural :=
+                 2 + (if (F and 16#01#) /= 0 then 2 else 0)
+                 + 2 * S_Off
+                 + (if (F and 16#02#) /= 0 then S_Off else 0);
+            begin
+               if Natural (M_Size) < Need then
+                  Error := Bad_Layout;
+                  return;
+               end if;
+            end;
+            Heap := Get_Offset_LE (Buf, Buffer_Index (Base), S_Off);
+            Btree := Get_Offset_LE
+              (Buf, Buffer_Index (Base + S_Off), S_Off);
+            Has_Info := True;
+            if Heap = Undefined and then Btree = Undefined then
+               Dense := False;
+               Error := None;
+               return;
+            elsif Heap = Undefined or else Btree = Undefined then
+               Error := Bad_Layout;
+               return;
+            else
+               Dense := True;
+               Error := None;
+               return;
+            end if;
+         end if;
+
+         declare
+            Adv : constant Integer :=
+              8 + Integer (M_Size) + ((-(Integer (M_Size))) mod 8);
+         begin
+            P := P + Buffer_Index (Adv);
+         end;
+      end loop;
+
+      Error := None;
+   end Dense_Info;
+
 
 end Hd5_Spot.Attributes;
