@@ -5,6 +5,68 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-10
+
+### Added
+
+- Dense group reads: `Link Info` with a defined fractal heap and
+  name index is resolved through the heap (tiny, managed, huge
+  direct/indirect IDs) and the version-2 B-tree (type 5). Compact
+  groups keep the existing path; soft/external/user links and
+  filtered heaps stay `Unsupported`.
+- Dense attribute reads: `Attribute Info` with a defined heap is
+  resolved through the heap and the type-8 name index, including
+  creation-order-tracked sets. Values keep the scalar little-endian
+  integer/float subset; a huge (out-of-line) attribute object is
+  still named and located, and its value reports `Unsupported`.
+- Full version-2 B-tree parser: `BTHD`, `BTLF`, and `BTIN` with
+  derived child/total record-count widths, in-order traversal of
+  internal records, type 1/5/8 records, and per-node checksums over
+  the used prefix. Depth is bounded at 64.
+- Full unfiltered fractal heap parser: `FRHP`, `FHDB` (whole-block
+  checksum with the checksum field zeroed, matching libhdf5), `FHIB`
+  (nested indirect blocks and the doubling table), and all heap ID
+  forms.
+- Streaming APIs: `Groups.Link_Storage`/`Attr_Storage`,
+  `Groups.Open_Links`/`Next_Link`, `Groups.Open_Attributes`/
+  `Next_Attribute`, plus `Hd5_Spot.Dense` cursors. Name lookup uses
+  the Jenkins hash and descends the index without scanning; a real
+  hash collision falls back to an equal-hash scan.
+- C API: `hd5_list_names`/`hd5_list_attrs` stream dense storage and
+  report `HD5_NO_SPACE` with the exact total when the buffer is
+  short, so dense groups/attribute sets are not count-capped. No new
+  functions or error codes.
+- AUnit suite `Dense` (8 routines: BTHD/layout, BTIN child pointers,
+  FRHP header, heap IDs, row mapping, direct-block checksum, dense
+  info messages, link body). Total AUnit routines: 81.
+- E2E oracle (97 checks): dense group/attribute listing and values,
+  a 30,000-link group (depth-3 name index), a 20,000-link group with
+  a nested indirect heap, 1,001 dense attributes, a 100 KB huge
+  attribute, dense soft-link refusal, corrupt heap/B-tree checksums,
+  and the `e2e_c_dense` streaming count check.
+- Differential compat matrix (79 checks) adds dense group/attribute
+  names and values against h5py and the C streaming count.
+- Proof: flow 521 checks, Silver 3,248 checks, zero unproved, peak HD5
+  toolchain RSS 4.4 GiB under the 6 GiB cap (the sampler also sees
+  concurrent unrelated proof jobs).
+
+### Changed
+
+- Attribute `Maximum Creation Index` is 2 bytes (HDF5 uses a 16-bit
+  value), fixing dense/tracked attribute info parsing.
+- `Link Info` and `Attribute Info` now expose their addresses through
+  `Links.Dense_Info` and `Attributes.Dense_Info`; the old
+  `Unsupported` refusals for dense storage are gone.
+
+### Out of scope (tracked in ROADMAP.md)
+
+- Dense (fractal-heap) writes; filtered fractal heaps; B-tree types
+  other than 1/5/8; old-style groups above 256 links.
+- Implicit, extensible-array, and v2 B-tree chunk indexes; paged
+  Fixed Array; compact datasets; shared messages.
+- Big-endian, compound, enum, string, variable-length, and array
+  values; attributes on existing files; symbolic links.
+
 ## [0.11.0] - 2026-12-10
 
 ### Added

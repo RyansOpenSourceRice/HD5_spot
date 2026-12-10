@@ -12,6 +12,7 @@ pragma SPARK_Mode (Off);
 
 with Hd5_Spot.Attributes;
 with Hd5_Spot.Dataset;
+with Hd5_Spot.Dense;
 with Hd5_Spot.Stream_File;
 with Hd5_Spot.Symbol; use Hd5_Spot.Symbol;
 with Hd5_Spot.Writer;
@@ -248,5 +249,82 @@ package Hd5_Spot.Groups is
       D_Size  : Natural;
       Data    : Byte_Buffer;
       Error   : out Error_Kind);
+
+   --  Storage form of one group's links, from its Link Info message.
+   --  Dense groups also expose the fractal-heap and name-index
+   --  addresses. A group with neither Link Info nor a Symbol Table
+   --  message is Unsupported.
+   procedure Link_Storage
+     (H           : Stream_File.Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      Has_Info    : out Boolean;
+      Dense       : out Boolean;
+      Heap_Addr   : out File_Offset;
+      Btree_Addr  : out File_Offset;
+      Error       : out Error_Kind);
+
+   --  Streaming dense-link iteration. Open_Links reads the group
+   --  header; when Dense is False the caller uses List_Group instead.
+   --  Total is the B-tree record count. Next_Link returns Not_Found
+   --  at end of stream.
+   type Link_Cursor is limited private;
+   procedure Open_Links
+     (H           : Stream_File.Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      C           : out Link_Cursor;
+      Dense       : out Boolean;
+      Total       : out Unsigned_64;
+      Error       : out Error_Kind);
+
+   procedure Next_Link
+     (H      : Stream_File.Handle;
+      C      : in out Link_Cursor;
+      Name   : out String;
+      Len    : out Natural;
+      Target : out File_Offset;
+      Error  : out Error_Kind);
+
+   procedure Attr_Storage
+     (H           : Stream_File.Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      Dense       : out Boolean;
+      Heap_Addr   : out File_Offset;
+      Btree_Addr  : out File_Offset;
+      Error       : out Error_Kind);
+
+   type Attr_Cursor is limited private;
+   procedure Open_Attributes
+     (H           : Stream_File.Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      C           : out Attr_Cursor;
+      Dense       : out Boolean;
+      Total       : out Unsigned_64;
+      Error       : out Error_Kind);
+
+   procedure Next_Attribute
+     (H    : Stream_File.Handle;
+      C    : in out Attr_Cursor;
+      Name : out String;
+      Len  : out Natural;
+      Error : out Error_Kind);
+
+private
+
+   type Link_Cursor is limited record
+      D : Dense.Link_Cursor;
+   end record;
+
+   type Attr_Cursor is limited record
+      D : Dense.Attr_Cursor;
+   end record;
+
 
 end Hd5_Spot.Groups;

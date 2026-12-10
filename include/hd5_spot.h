@@ -51,15 +51,18 @@ int hd5_superblock(int handle, unsigned char *version,
 const char *hd5_last_error(void);
 
 /* List a group's links: NUL-separated names in buf, *count names.
- * Returns HD5_NO_SPACE when cap is short (count still reports the
- * total). group_path like "/a/b"; "" and "/" mean the root group. */
+ * Dense groups stream from the fractal heap/v2 B-tree, so the count
+ * is not capped. Returns HD5_NO_SPACE when cap is short (count still
+ * reports the exact total). group_path like "/a/b"; "" and "/" mean
+ * the root group. */
 int hd5_list_names(int handle, const char *group_path,
                    char *buf, size_t cap, int *count);
 
 /* List an object's attribute names: NUL-separated names in buf,
- * *count names. obj_path like "/a/b"; "" and "/" mean the root group.
- * Returns HD5_NO_SPACE when cap is short (count still reports the
- * total). */
+ * *count names. Dense attributes stream from the fractal heap/v2
+ * B-tree, so the count is not capped. obj_path like "/a/b"; "" and
+ * "/" mean the root group. Returns HD5_NO_SPACE when cap is short
+ * (count still reports the exact total). */
 int hd5_list_attrs(int handle, const char *obj_path,
                    char *buf, size_t cap, int *count);
 
@@ -131,7 +134,7 @@ int hd5_write_multi_file(const char *file,
  * dtype_size is int 1/2/4/8 or float 4/8; value points at
  * dtype_size little-endian bytes. At most 8 attributes per object and
  * 64 per file; names above 255 bytes, values above 64 bytes, dense
- * storage, and in-place append report HD5_UNSUPPORTED. */
+ * write storage, and in-place append report HD5_UNSUPPORTED. */
 struct hd5_attr_spec {
   const char *target;
   const char *name;

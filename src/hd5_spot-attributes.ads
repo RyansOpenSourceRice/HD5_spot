@@ -109,4 +109,25 @@ package Hd5_Spot.Attributes is
        and then Want'Length in 0 .. Max_Attr_Name
        and then Buf'Last <= Buffer_Index'Last - 16_384;
 
+   --  Locate the Attribute Info message in a normalized header image
+   --  and report whether attributes are dense. Dense objects also
+   --  return the fractal-heap and name-index addresses.
+   procedure Dense_Info
+     (Buf      : Byte_Buffer;
+      Hdr_Pos  : Buffer_Index;
+      S_Off    : Natural;
+      S_Len    : Natural;
+      Has_Info : out Boolean;
+      Dense    : out Boolean;
+      Heap     : out Unsigned_64;
+      Btree    : out Unsigned_64;
+      Error    : out Error_Kind)
+   with
+     Pre => Hdr_Pos >= Buf'First
+       and then Hdr_Pos + 23 <= Buf'Last + 1
+       and then S_Off in 2 | 4 | 8
+       and then S_Len in 2 | 4 | 8
+       and then Buf'Last <= Buffer_Index'Last - 16_384;
+
+
 end Hd5_Spot.Attributes;

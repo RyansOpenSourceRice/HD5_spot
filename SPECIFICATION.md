@@ -1,4 +1,4 @@
-# SPECIFICATION — hd5_spot v0.11.0
+# SPECIFICATION — hd5_spot v0.12.0
 
 Authoritative behavioral contract. `DESIGN.md` explains why; this file says what.
 `ROADMAP.md` records what is planned. Change the behavior → update this file
@@ -85,7 +85,7 @@ crate/GPR `hd5_spot`.
   1..255 bytes, values at most 64 bytes, one message at most 1 KiB,
   one object header at most 4 KiB. Creation-time only: there is no
   append/rewrite path and no continuation emission yet.
-- Out of scope in v0.11.0: partial-edge chunks, multi-leaf or deeper
+- Out of scope in v0.12.0: partial-edge chunks, multi-leaf or deeper
   v1 chunk B-trees, more than 64 chunks, filter pipeline versions
   other than 1/2, user-defined filters, attributes on existing files
   (append or rewrite), dense/fractal-heap attribute and link storage,
@@ -214,23 +214,43 @@ crate/GPR `hd5_spot`.
     `Max_Tree_Nodes` and `Max_Tree_Depth`), SNOD entries, and the
     local heap, resolving each link name from the heap data segment.
     New-style groups are listed from their compact link messages when
-    Link Info reports undefined dense-storage addresses; a defined
-    fractal heap or name index is dense storage and `Unsupported`.
-    Only hard links are resolved. Symbolic/soft/external links make
-    the whole call `Unsupported`; over-cap groups, names, or depths
-    are `Unsupported`, never truncated silently. Missing path
-    components are `Not_Found`.
+    Link Info reports undefined dense-storage addresses. A defined
+    fractal heap and name index select dense storage: the name index
+    is a version-2 B-tree (type 5) whose records carry a Jenkins name
+    hash and a heap ID, and each heap ID is resolved through the
+    fractal heap (tiny, managed, or huge IDs; nested indirect blocks,
+    direct blocks with their whole-block checksum zeroing the checksum
+    field) into a Link message body. Dense iteration is streamed
+    through a cursor/visitor and is not limited by a link count;
+    `List_Group` remains a bounded convenience array (`Max_Links`).
+    Path resolution on a dense group computes the Jenkins lookup3
+    hash of the component, descends the name index without scanning,
+    and verifies the actual name bytes, so one lookup is independent
+    of group size. Only hard links are resolved. Symbolic/soft/
+    external links make the whole call `Unsupported`; filtered
+    fractal heaps, names or depths beyond the documented caps, and a
+    B-tree depth above 64 are `Unsupported`, never truncated
+    silently. Missing path components are `Not_Found`.
 13. Attribute listing walks the assembled header image and collects
     the names of structurally valid 0x000C messages (versions 1..3;
     version 3 has a 9-byte header with one charset byte); messages
-    that fail structural parse are skipped, but an Attribute Info
-    message pointing at dense storage makes the call `Unsupported`.
+    that fail structural parse are skipped. An Attribute Info message
+    whose fractal-heap address is defined selects dense storage: the
+    name index is a version-2 B-tree (type 8, 8-byte heap ID, message
+    flags, 4-byte creation order, name hash) and each heap object is
+    an Attribute message body. Dense attribute iteration is streamed
+    without a count cap; `List_Attributes` remains a bounded
+    convenience array (`Max_Attrs`). Name lookup hashes the name,
+    descends the type-8 index, and verifies the actual name bytes.
     Attribute reads match by exact name bytes and then validate
     fully: only scalar (rank-0) little-endian integer/float data of
     1/2/4/8 bytes with a version-1 or version-2 scalar dataspace is
     returned; anything else present-but-unreadable is `Unsupported`,
-    absent names are `Not_Found`. Values above `Max_Attr_Data` bytes
-    and messages above `Max_Attr_Msg` bytes are `Unsupported`.
+    absent names are `Not_Found`. Dense objects are read as a
+    bounded prefix (at most `Max_Object_Prefix`), so a huge (out-of-
+    line) attribute object is still named and located; values above
+    `Max_Attr_Data` bytes and inline messages above `Max_Attr_Msg`
+    bytes are `Unsupported`.
 14. The C attribute calls reuse the existing codes, no new ones:
     `hd5_attr_size` reports the exact value size, `hd5_read_attr`
     requires `Len` to equal that size exactly (anything else is
@@ -327,6 +347,47 @@ crate/GPR `hd5_spot`.
     `Groups`, and `C_API` are `SPARK_Mode => Off` (C pointers, OS I/O,
     traversal orchestration); the boundary and its audit rule are
     documented in `DESIGN.md`.
+18a. Dense storage (v0.12.0) is read-only and follows the HDF5 File
+    Format Specification III.A.2 and III.G literally. Version-2
+    B-tree headers (BTHD), leaves (BTLF), and internal nodes (BTIN)
+    are parsed with the derived child/record-count field widths and
+    per-node Jenkins checksums over the used prefix; depth is bounded
+    at 64 (a 64-bit address space cannot hold more) and node size at
+    `Max_Node_Bytes` = 65536. Fractal heap headers (FRHP) must be
+    unfiltered; heap IDs may be tiny (normal/extended), managed, huge
+    direct, or huge indirect through the heap's type-1 B-tree. Direct
+    blocks (FHDB) are at most `Max_Block_Bytes` = 65536 and their
+    checksum covers the whole block with the four checksum bytes
+    treated as zero, matching libhdf5; indirect blocks (FHIB) verify
+    the checksum over their used entries. The doubling table supports
+    nested indirect blocks and all row widths. Filtered fractal
+    heaps, a B-tree type other than 1/5/8, and a heap object prefix
+    above `Max_Object_Prefix` = 1024 are `Unsupported`. No new error
+    codes are introduced.
+18b. The C listing calls stream dense storage: `hd5_list_names` and
+    `hd5_list_attrs` emit NUL-separated names until `cap`, then
+    return `HD5_NO_SPACE` with `*count` still reporting the exact
+    total from the B-tree header (or the compact/old-style walk). A
+    total above `int'Last` is `HD5_UNSUPPORTED` because the C count
+    is an `int`. The Ada `List_Group`/`List_Attributes` arrays remain
+    bounded convenience calls (`Max_Links` = 256, `Max_Attrs` = 64);
+    the unbounded Ada API is the cursor/visitor pair. Old-style
+    (symbol-table) groups above `Max_Links` remain bounded in this
+    release and are a documented v1 gap; dense storage has no count
+    cap.
+18c. Dense storage is not written. The writer still emits only
+    compact links and inline attributes; dense/fractal-heap emission
+    is a later milestone.
+19. Public API additions in v0.12.0: `Groups.Link_Storage`,
+    `Groups.Attr_Storage`, `Groups.Open_Links`/`Next_Link`,
+    `Groups.Open_Attributes`/`Next_Attribute`, `Links.Dense_Info`,
+    `Links.Parse_Link_Body`, `Attributes.Dense_Info`, the pure
+    `Hd5_Spot.V2_Btree` and `Hd5_Spot.Fractal_Heap` packages, and the
+    `Hd5_Spot.Dense` cursor units. Existing calls keep their
+    signatures and error codes; `hd5_list_names`/`hd5_list_attrs`
+    keep `HD5_NO_SPACE` but now report the full total for dense
+    groups and attribute sets.
+
 18. Silver (absence of run-time errors) is the starting point, proven
     with `gnatprove --mode=silver --level=2 --checks-as-errors=on`.
     Proof is bounded (`--steps=20000`, `--ce-steps=1000`,
@@ -346,15 +407,17 @@ crate/GPR `hd5_spot`.
 
 `alr build`, `scripts/prove.sh` (flow + Silver under a hard memory
 cap, logs in `proof/logs/`), AUnit suites via `alr test` (Superblock + Streaming +
-Symbol + Attributes + Writer + Chunked + Modern: 73 routines on synthetic structures
+Symbol + Attributes + Writer + Chunked + Modern + Dense: 81 routines on synthetic structures
 plus temp-file round trips), `gnatprove --mode=silver --level=2`
 with zero unproved checks, and the E2E oracle
 (`tests/e2e_oracle.sh`): dataset fixtures generated with `h5import`,
 attribute fixtures with `h5py` (`libver='earliest'` v1 headers and
 `libver='latest'` v2 headers, compact/OCHK groups, track-order and
 track-times headers, dataspace/filter v2, single-chunk and fixed-array
-indexes, compact and dense attributes, soft links, and a corrupted
-checksum), written files (single and multi) generated by the library
+indexes, compact and dense attributes, dense groups up to 30,000
+links (nested indirect heaps and depth-3 name indexes), 1,001 dense
+attributes, a 100 KB huge attribute, soft links, and corrupted
+checksums), written files (single and multi) generated by the library
 itself and verified with `h5dump`/`h5ls`/`h5py` plus a byte-identical
 read-back through the reader, and the differential compat oracle
 (`tests/compat.sh`): Ada, C, and h5py producers crossed with our,

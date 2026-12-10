@@ -118,7 +118,11 @@ pref:M_V110 a pref:Milestone ;
     pref:status "complete" .
 
 pref:M_V120 a pref:Milestone ;
-    rdfs:label "v0.12.0+ dense groups/attributes, remaining chunk indexes, compact datasets, shared messages" ;
+    rdfs:label "v0.12.0 dense group/attribute reads (fractal heap + v2 B-tree, streaming)" ;
+    pref:status "complete" .
+
+pref:M_V130 a pref:Milestone ;
+    rdfs:label "v0.13.0+ remaining chunk indexes, compact datasets, shared messages" ;
     pref:status "not-started" .
 
 pref:D_StreamingFirst a pref:Decision ;

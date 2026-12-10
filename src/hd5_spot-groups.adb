@@ -541,6 +541,180 @@ package body Hd5_Spot.Groups is
       Error := None;
    end Read_Header;
 
+   procedure Link_Storage
+     (H           : Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      Has_Info    : out Boolean;
+      Dense       : out Boolean;
+      Heap_Addr   : out File_Offset;
+      Btree_Addr  : out File_Offset;
+      Error       : out Error_Kind)
+   is
+      Hdr_Buf  : Byte_Buffer (1 .. Buffer_Index (Header_Chunk));
+      Hdr_Last : Natural;
+      Heap     : Unsigned_64;
+      Btree    : Unsigned_64;
+      Compact  : Boolean;
+      E        : Error_Kind;
+   begin
+      Has_Info := False;
+      Dense := False;
+      Heap_Addr := 0;
+      Btree_Addr := 0;
+      Error := Bad_Layout;
+      if not Valid_Sizes (S_Off, S_Len) then
+         return;
+      end if;
+      Read_Header (H, Header_Addr, S_Off, S_Len, Hdr_Buf, Hdr_Last, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Hd5_Spot.Links.Dense_Info
+        (Hdr_Buf (Hdr_Buf'First .. Hdr_Last), Hdr_Buf'First,
+         S_Off, S_Len, Has_Info, Compact, Heap, Btree, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if Has_Info then
+         Dense := not Compact;
+         Heap_Addr := File_Offset (Heap);
+         Btree_Addr := File_Offset (Btree);
+      end if;
+      Error := None;
+   end Link_Storage;
+
+   procedure Open_Links
+     (H           : Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      C           : out Link_Cursor;
+      Dense       : out Boolean;
+      Total       : out Unsigned_64;
+      Error       : out Error_Kind)
+   is
+      Has_Info : Boolean;
+      Heap     : File_Offset;
+      Btree    : File_Offset;
+      E        : Error_Kind;
+   begin
+      Dense := False;
+      Total := 0;
+      Link_Storage
+        (H, Header_Addr, S_Off, S_Len, Has_Info, Dense, Heap, Btree, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if not Dense then
+         Error := None;
+         return;
+      end if;
+      Hd5_Spot.Dense.Open_Links
+        (H, Heap, Btree, S_Off, S_Len, C.D, Total, E);
+      Error := E;
+   end Open_Links;
+
+   procedure Next_Link
+     (H      : Handle;
+      C      : in out Link_Cursor;
+      Name   : out String;
+      Len    : out Natural;
+      Target : out File_Offset;
+      Error  : out Error_Kind)
+   is
+   begin
+      Hd5_Spot.Dense.Next_Link (H, C.D, Name, Len, Target, Error);
+   end Next_Link;
+
+   procedure Attr_Storage
+     (H           : Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      Dense       : out Boolean;
+      Heap_Addr   : out File_Offset;
+      Btree_Addr  : out File_Offset;
+      Error       : out Error_Kind)
+   is
+      Hdr_Buf  : Byte_Buffer (1 .. Buffer_Index (Header_Chunk));
+      Hdr_Last : Natural;
+      Has_Info : Boolean;
+      Heap     : Unsigned_64;
+      Btree    : Unsigned_64;
+      E        : Error_Kind;
+   begin
+      Dense := False;
+      Heap_Addr := 0;
+      Btree_Addr := 0;
+      Error := Bad_Layout;
+      if not Valid_Sizes (S_Off, S_Len) then
+         return;
+      end if;
+      Read_Header (H, Header_Addr, S_Off, S_Len, Hdr_Buf, Hdr_Last, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Hd5_Spot.Attributes.Dense_Info
+        (Hdr_Buf (Hdr_Buf'First .. Hdr_Last), Hdr_Buf'First,
+         S_Off, S_Len, Has_Info, Dense, Heap, Btree, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if Dense then
+         Heap_Addr := File_Offset (Heap);
+         Btree_Addr := File_Offset (Btree);
+      end if;
+      Error := None;
+   end Attr_Storage;
+
+   procedure Open_Attributes
+     (H           : Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      C           : out Attr_Cursor;
+      Dense       : out Boolean;
+      Total       : out Unsigned_64;
+      Error       : out Error_Kind)
+   is
+      Heap  : File_Offset;
+      Btree : File_Offset;
+      E     : Error_Kind;
+   begin
+      Dense := False;
+      Total := 0;
+      Attr_Storage (H, Header_Addr, S_Off, S_Len, Dense, Heap, Btree, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if not Dense then
+         Error := None;
+         return;
+      end if;
+      Hd5_Spot.Dense.Open_Attributes
+        (H, Heap, Btree, S_Off, S_Len, C.D, Total, E);
+      Error := E;
+   end Open_Attributes;
+
+   procedure Next_Attribute
+     (H    : Handle;
+      C    : in out Attr_Cursor;
+      Name : out String;
+      Len  : out Natural;
+      Error : out Error_Kind)
+   is
+   begin
+      Hd5_Spot.Dense.Next_Attribute (H, C.D, Name, Len, Error);
+   end Next_Attribute;
+
    procedure List_Group
      (H           : Handle;
       Header_Addr : File_Offset;
@@ -599,6 +773,59 @@ package body Hd5_Spot.Groups is
            (Hdr_Buf (Hdr_Buf'First .. Hdr_Last),
             Hdr_Buf'First, Msg_Link_Info)
          then
+            declare
+               Has_Info : Boolean;
+               Compact  : Boolean;
+               Heap     : Unsigned_64;
+               Btree    : Unsigned_64;
+               IE       : Error_Kind;
+            begin
+               Hd5_Spot.Links.Dense_Info
+                 (Hdr_Buf (Hdr_Buf'First .. Hdr_Last), Hdr_Buf'First,
+                  S_Off, S_Len, Has_Info, Compact, Heap, Btree, IE);
+               if IE /= None then
+                  Error := IE;
+                  return;
+               end if;
+               if not Compact then
+                  declare
+                     C   : Hd5_Spot.Dense.Link_Cursor;
+                     Tot : Unsigned_64;
+                     Nm  : String (1 .. Max_Name_Len);
+                     NL  : Natural;
+                     Tgt : File_Offset;
+                     DE  : Error_Kind;
+                  begin
+                     Hd5_Spot.Dense.Open_Links
+                       (H, File_Offset (Heap), File_Offset (Btree),
+                        S_Off, S_Len, C, Tot, DE);
+                     if DE /= None then
+                        Error := DE;
+                        return;
+                     end if;
+                     if Tot > Unsigned_64 (Max_Links) then
+                        Error := Unsupported;
+                        return;
+                     end if;
+                     for K in 1 .. Natural (Tot) loop
+                        Hd5_Spot.Dense.Next_Link
+                          (H, C, Nm, NL, Tgt, DE);
+                        if DE /= None then
+                           Error := DE;
+                           return;
+                        end if;
+                        Links (K).Len := NL;
+                        Links (K).Header_Addr := Tgt;
+                        for Cc in 1 .. NL loop
+                           Links (K).Name (Cc) := Nm (Cc);
+                        end loop;
+                     end loop;
+                     Count := Natural (Tot);
+                     Error := None;
+                     return;
+                  end;
+               end if;
+            end;
             Hd5_Spot.Links.List_Compact
               (Hdr_Buf (Hdr_Buf'First .. Hdr_Last), Hdr_Buf'First,
                S_Off, S_Len, L_Arr, L_Count, E);
@@ -794,6 +1021,59 @@ package body Hd5_Spot.Groups is
       Error := None;
    end List_Group;
 
+   procedure Find_Link_Any
+     (H           : Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      Name        : String;
+      Target      : out File_Offset;
+      Error       : out Error_Kind)
+   is
+      Has_Info : Boolean;
+      Dense    : Boolean;
+      Heap     : Unsigned_64;
+      Btree    : Unsigned_64;
+      E        : Error_Kind;
+   begin
+      Target := 0;
+      Link_Storage
+        (H, Header_Addr, S_Off, S_Len, Has_Info, Dense, Heap, Btree, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if Dense then
+         Hd5_Spot.Dense.Find_Link
+           (H, File_Offset (Heap), File_Offset (Btree),
+            S_Off, S_Len, Name, Target, E);
+         Error := E;
+         return;
+      end if;
+
+      declare
+         L_Arr : Link_Array;
+         L_Num : Natural;
+      begin
+         List_Group
+           (H, Header_Addr, S_Off, S_Len, L_Arr, L_Num, E);
+         if E /= None then
+            Error := E;
+            return;
+         end if;
+         Error := Not_Found;
+         for L in 1 .. L_Num loop
+            if L_Arr (L).Len = Name'Length
+              and then L_Arr (L).Name (1 .. L_Arr (L).Len) = Name
+            then
+               Target := L_Arr (L).Header_Addr;
+               Error := None;
+               return;
+            end if;
+         end loop;
+      end;
+   end Find_Link_Any;
+
    procedure Resolve_Path
      (H           : Handle;
       Root_Addr   : File_Offset;
@@ -803,13 +1083,10 @@ package body Hd5_Spot.Groups is
       Header_Addr : out File_Offset;
       Error       : out Error_Kind)
    is
-      Links : Link_Array;
-      Count : Natural;
       E     : Error_Kind;
       Cur   : File_Offset := Root_Addr;
       Start : Positive := Path'First;
       Stop  : Natural;
-      Found : Boolean;
    begin
       Header_Addr := Root_Addr;
       Error := Bad_Layout;
@@ -839,26 +1116,18 @@ package body Hd5_Spot.Groups is
             Error := Unsupported;
             return;
          end if;
-         List_Group (H, Cur, S_Off, S_Len, Links, Count, E);
-         if E /= None then
-            Error := E;
-            return;
-         end if;
-         Found := False;
-         for L in 1 .. Count loop
-            if Links (L).Len = Stop - Start
-              and then Links (L).Name (1 .. Links (L).Len)
-                = Path (Start .. Stop - 1)
-            then
-               Cur := Links (L).Header_Addr;
-               Found := True;
-               exit;
+         declare
+            Next_Addr : File_Offset;
+         begin
+            Find_Link_Any
+              (H, Cur, S_Off, S_Len, Path (Start .. Stop - 1),
+               Next_Addr, E);
+            if E /= None then
+               Error := E;
+               return;
             end if;
-         end loop;
-         if not Found then
-            Error := Not_Found;
-            return;
-         end if;
+            Cur := Next_Addr;
+         end;
          Start := Stop;
       end loop;
 
@@ -893,6 +1162,58 @@ package body Hd5_Spot.Groups is
          Error := E;
          return;
       end if;
+      declare
+         Has_Info : Boolean;
+         Dense    : Boolean;
+         Heap     : Unsigned_64;
+         Btree    : Unsigned_64;
+         IE       : Error_Kind;
+      begin
+         Hd5_Spot.Attributes.Dense_Info
+           (Hdr_Buf (Hdr_Buf'First .. Hdr_Last), Hdr_Buf'First,
+            S_Off, S_Len, Has_Info, Dense, Heap, Btree, IE);
+         if IE /= None then
+            Error := IE;
+            return;
+         end if;
+         if Dense then
+            declare
+               C   : Hd5_Spot.Dense.Attr_Cursor;
+               Tot : Unsigned_64;
+               Nm  : String (1 .. Attributes.Max_Attr_Name);
+               NL  : Natural;
+               DE  : Error_Kind;
+            begin
+               Hd5_Spot.Dense.Open_Attributes
+                 (H, File_Offset (Heap), File_Offset (Btree),
+                  S_Off, S_Len, C, Tot, DE);
+               if DE /= None then
+                  Error := DE;
+                  return;
+               end if;
+               if Tot > Unsigned_64 (Attributes.Max_Attrs) then
+                  Error := Unsupported;
+                  return;
+               end if;
+               for K in 1 .. Natural (Tot) loop
+                  Hd5_Spot.Dense.Next_Attribute
+                    (H, C, Nm, NL, DE);
+                  if DE /= None then
+                     Error := DE;
+                     return;
+                  end if;
+                  Attrs (K) := (Len => NL, Text => [others => 0]);
+                  for Cc in 1 .. NL loop
+                     Attrs (K).Text (Buffer_Index (Cc)) :=
+                       Character'Pos (Nm (Cc));
+                  end loop;
+               end loop;
+               Count := Natural (Tot);
+               Error := None;
+               return;
+            end;
+         end if;
+      end;
       Attributes.List_Names
         (Hdr_Buf (Hdr_Buf'First .. Hdr_Last), Hdr_Buf'First,
          S_Off, S_Len, Attrs, Count, E);
@@ -938,6 +1259,55 @@ package body Hd5_Spot.Groups is
          Error := E;
          return;
       end if;
+      declare
+         Has_Info : Boolean;
+         Dense    : Boolean;
+         Heap     : Unsigned_64;
+         Btree    : Unsigned_64;
+         IE       : Error_Kind;
+      begin
+         Hd5_Spot.Attributes.Dense_Info
+           (Hdr_Buf (Hdr_Buf'First .. Hdr_Last), Hdr_Buf'First,
+            S_Off, S_Len, Has_Info, Dense, Heap, Btree, IE);
+         if IE /= None then
+            Error := IE;
+            return;
+         end if;
+         if Dense then
+            declare
+               Obj   : Byte_Buffer
+                 (1 .. Buffer_Index (Attributes.Max_Attr_Msg));
+               OL    : Natural;
+               Found : Boolean;
+               DE    : Error_Kind;
+               Cl    : Unsigned_8;
+               ES    : Positive;
+               DP    : Buffer_Index;
+               DL    : Natural;
+            begin
+               Hd5_Spot.Dense.Find_Attribute
+                 (H, File_Offset (Heap), File_Offset (Btree),
+                  S_Off, S_Len, Name, Obj, OL, Found, DE);
+               if DE /= None then
+                  Error := DE;
+                  return;
+               end if;
+               if not Found then
+                  Error := Not_Found;
+                  return;
+               end if;
+               Attributes.Attr_Value_At
+                 (Obj, 1, OL, Cl, ES, DP, DL, DE);
+               if DE /= None then
+                  Error := DE;
+                  return;
+               end if;
+               Size := Unsigned_64 (DL);
+               Error := None;
+               return;
+            end;
+         end if;
+      end;
       Attributes.Find_Value
         (Hdr_Buf (Hdr_Buf'First .. Hdr_Last), Hdr_Buf'First,
          S_Off, S_Len, Want (1 .. Buffer_Index (Name'Length)),
@@ -991,6 +1361,62 @@ package body Hd5_Spot.Groups is
          Error := E;
          return;
       end if;
+      declare
+         Has_Info : Boolean;
+         Dense    : Boolean;
+         Heap     : Unsigned_64;
+         Btree    : Unsigned_64;
+         IE       : Error_Kind;
+      begin
+         Hd5_Spot.Attributes.Dense_Info
+           (Hdr_Buf (Hdr_Buf'First .. Hdr_Last), Hdr_Buf'First,
+            S_Off, S_Len, Has_Info, Dense, Heap, Btree, IE);
+         if IE /= None then
+            Error := IE;
+            return;
+         end if;
+         if Dense then
+            declare
+               Obj   : Byte_Buffer
+                 (1 .. Buffer_Index (Attributes.Max_Attr_Msg));
+               OL    : Natural;
+               Found : Boolean;
+               DE    : Error_Kind;
+               Cl    : Unsigned_8;
+               ES    : Positive;
+               DP    : Buffer_Index;
+               DL    : Natural;
+            begin
+               Hd5_Spot.Dense.Find_Attribute
+                 (H, File_Offset (Heap), File_Offset (Btree),
+                  S_Off, S_Len, Name, Obj, OL, Found, DE);
+               if DE /= None then
+                  Error := DE;
+                  return;
+               end if;
+               if not Found then
+                  Error := Not_Found;
+                  return;
+               end if;
+               Attributes.Attr_Value_At
+                 (Obj, 1, OL, Cl, ES, DP, DL, DE);
+               if DE /= None then
+                  Error := DE;
+                  return;
+               end if;
+               if DL > Value'Length then
+                  Error := No_Space;
+                  return;
+               end if;
+               for I in 1 .. DL loop
+                  Value (Value'First + (I - 1)) := Obj (DP + (I - 1));
+               end loop;
+               Len := DL;
+               Error := None;
+               return;
+            end;
+         end if;
+      end;
       Attributes.Find_Value
         (Hdr_Buf (Hdr_Buf'First .. Hdr_Last), Hdr_Buf'First,
          S_Off, S_Len, Want (1 .. Buffer_Index (Name'Length)),
