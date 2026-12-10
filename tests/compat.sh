@@ -5,10 +5,12 @@
 # Differential compat oracle: compare HD5_spot against the reference
 # HDF5 stack (h5py/libhdf5 + hdf5-tools) on identical multi-dataset
 # nested-group trees. Producers: Ada/C/h5py for contiguous, chunked,
-# attribute, and filtered-chunk files (h5py uses libver='earliest').
-# Consumers: our read_dataset/list_group, h5dump/h5ls, h5py. Values
-# must be identical across every producer and every reader; Ada/C
-# files must also be byte-identical.
+# attribute, and filtered-chunk files (h5py uses libver='earliest'),
+# plus a libver='latest' modern-format matrix (object header v2,
+# compact links, dataspace v2, filter v2, single-chunk and fixed-array
+# indexes). Consumers: our read_dataset/list_group, h5dump/h5ls, h5py.
+# Values must be identical across every producer and every reader;
+# Ada/C files must also be byte-identical.
 # Needs: h5dump h5ls alr gprbuild gcc-able toolchain, python3+h5py.
 # Skips gracefully (exit 0) when the HDF5 tools are absent.
 
@@ -316,6 +318,58 @@ if h5dump -pH "$TMP/fl_ada.h5" | grep -q "COMPRESSION DEFLATE { LEVEL 4 }" &&
   ok "h5dump reads our filter pipelines"
 else
   no "h5dump reads our filter pipelines"
+fi
+
+# ---- 7. modern format: h5py libver='latest' producer ----------------
+if command -v python3 >/dev/null 2>&1 &&
+   python3 -c "import h5py" >/dev/null 2>&1; then
+  cat > "$TMP/mklatest.py" <<'PYLAT'
+import h5py, numpy as np, sys
+p = sys.argv[1]
+with h5py.File(p, "w", libver="latest") as f:
+    f.create_dataset("contig", data=np.arange(1, 7, dtype="<i4").reshape(2, 3))
+    f["contig"].attrs["a"] = np.int32(7)
+    g = f.create_group("g")
+    g.create_dataset("single", data=np.arange(8, dtype="<i4"),
+                     chunks=(8,), compression="gzip", compression_opts=4)
+    g.create_dataset("fixed", data=np.arange(64, dtype="<i4"),
+                     chunks=(8,), compression="gzip", compression_opts=4)
+    g.create_dataset("plain", data=np.arange(12, dtype="<i4"), chunks=(3,))
+PYLAT
+  python3 "$TMP/mklatest.py" "$TMP/lat_ref.h5" || {
+    echo "FAIL h5py latest producer"
+    exit 1
+  }
+  for D in /contig /g/single /g/fixed /g/plain; do
+    "$BIN/read_dataset" "$TMP/lat_ref.h5" "$D" > "$TMP/got_lat.bin" 2>/dev/null || {
+      no "our latest read $D runs"
+      continue
+    }
+    python3 -c "import h5py,sys; f=h5py.File('$TMP/lat_ref.h5','r'); sys.stdout.buffer.write(f['$D'][...].tobytes())" > "$TMP/want_lat.bin" 2>/dev/null || {
+      no "h5py latest read $D runs"
+      continue
+    }
+    if cmp -s "$TMP/got_lat.bin" "$TMP/want_lat.bin"; then
+      ok "our/h5py agree latest $D"
+    else
+      no "our/h5py agree latest $D"
+    fi
+  done
+  "$BIN/list_group" "$TMP/lat_ref.h5" / | LC_ALL=C sort > "$TMP/got_lat_root.txt"
+  printf 'contig\ng\n' > "$TMP/want_lat_root.txt"
+  if cmp -s "$TMP/got_lat_root.txt" "$TMP/want_lat_root.txt"; then
+    ok "our latest root listing"
+  else
+    no "our latest root listing"
+  fi
+  if "$BIN/read_attr" "$TMP/lat_ref.h5" /contig a | od -An -tx1 |
+       tr -d ' \n' | grep -q '^07000000$'; then
+    ok "our latest attribute value"
+  else
+    no "our latest attribute value"
+  fi
+else
+  echo "skip: python3+h5py absent, latest-format compat skipped"
 fi
 
 echo "compat: $pass passed, $fail failed"

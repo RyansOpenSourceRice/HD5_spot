@@ -40,7 +40,7 @@ package Hd5_Spot is
    Min_Superblock_Version : constant Unsigned_8 := 0;
    Max_Superblock_Version : constant Unsigned_8 := 3;
 
-   --  Object-header message types used in Phase 1.
+   --  Object-header message types handled by the reader/writer.
    Msg_Dataspace    : constant Unsigned_16 := 16#0001#;
    Msg_Datatype     : constant Unsigned_16 := 16#0003#;
    Msg_Data_Layout  : constant Unsigned_16 := 16#0008#;
@@ -53,9 +53,17 @@ package Hd5_Spot is
    --  Symbol-table message type (old-style group links).
    Msg_Symbol_Table : constant Unsigned_16 := 16#0011#;
 
-   --  Data layout classes (layout message, version 3/4).
+   --  New-style group messages (object header v2).
+   Msg_Link_Info      : constant Unsigned_16 := 16#0002#;
+   Msg_Link           : constant Unsigned_16 := 16#0006#;
+   Msg_Group_Info     : constant Unsigned_16 := 16#000A#;
+   Msg_Attribute_Info : constant Unsigned_16 := 16#0015#;
+
+   --  Data layout classes (layout message, versions 3/4/5).
+   Layout_Compact    : constant Unsigned_8 := 0;
    Layout_Contiguous : constant Unsigned_8 := 1;
    Layout_Chunked    : constant Unsigned_8 := 2;
+   Layout_Virtual    : constant Unsigned_8 := 3;
 
    --  Filter pipeline message (only shuffle/deflate supported).
    Msg_Filter_Pipeline : constant Unsigned_16 := 16#000B#;

@@ -2,9 +2,10 @@
 # Copyright 2026 Ryan
 # SPDX-License-Identifier: Apache-2.0
 #
-# End-to-end oracle for hd5_spot v0.10.0: build fixtures with h5import
-# and h5py, then check list_group / read_dataset / list_attrs /
-# read_attr against h5ls / h5dump.
+# End-to-end oracle for hd5_spot v0.11.0: build fixtures with h5import
+# and h5py (including libver='latest' version-2 headers, compact
+# links, modern chunk indexes and checksums), then check list_group /
+# read_dataset / list_attrs / read_attr against h5ls / h5dump / h5py.
 # Needs: h5import h5dump h5ls alr gprbuild gcc-able toolchain,
 #        python3 with h5py (attribute fixtures only).
 # Skips gracefully (exit 0) when the HDF5 tools are absent.
@@ -558,6 +559,148 @@ PY
   fi
 else
   echo "skip: python3 absent, chunked oracle skipped"
+fi
+
+# ---- modern format (h5py libver='latest') ----
+if command -v python3 >/dev/null 2>&1 &&
+   python3 -c "import h5py" >/dev/null 2>&1; then
+  python3 - "$TMP" <<'PYFI'
+import h5py, numpy as np, sys
+tmp = sys.argv[1]
+with h5py.File(tmp + "/latest.h5", "w", libver="latest") as f:
+    f.create_dataset("contig", data=np.arange(1, 7, dtype="<i4").reshape(2, 3))
+    f["contig"].attrs["a"] = np.int32(7)
+    f["contig"].attrs["b"] = np.float64(1.5)
+    f.attrs["root"] = np.int16(-2)
+    g = f.create_group("grp")
+    g.create_dataset("chunked", data=np.arange(1, 65, dtype="<i4").reshape(8, 8),
+                     chunks=(4, 4), compression="gzip", compression_opts=4)
+    g.create_dataset("fixed", data=np.arange(1, 65, dtype="<i4"),
+                     chunks=(8,), compression="gzip", compression_opts=4)
+    g.create_dataset("big", data=np.arange(65536, dtype="<i4"),
+                     chunks=(65536,), compression="gzip")
+    g.create_dataset("unfilt", data=np.arange(1, 13, dtype="<i4"), chunks=(3,))
+    g.create_dataset("single_plain", data=np.arange(8, dtype="<i4"), chunks=(8,))
+    g.create_dataset("shuffled", data=np.arange(64, dtype="<i4"), chunks=(8,),
+                     shuffle=True, compression="gzip", compression_opts=4)
+    f.create_dataset("times", data=np.arange(5, dtype="<i4"), track_times=True)
+    octet = f.create_group("octet")
+    for i in range(8):
+        octet.create_dataset("d%d" % i, data=np.arange(2, dtype="<i4"))
+    ordered = f.create_group("ordered", track_order=True)
+    for i in range(3):
+        ordered.create_dataset("x%d" % i, data=np.arange(2, dtype="<i4"),
+                               track_order=True)
+    da = f.create_dataset("dattr", data=np.arange(4, dtype="<i4"))
+    for i in range(12):
+        da.attrs["a%d" % i] = np.int32(i)
+with h5py.File(tmp + "/dense.h5", "w", libver="latest") as f:
+    g = f.create_group("dense")
+    for i in range(12):
+        g.create_dataset("d%d" % i, data=np.arange(2, dtype="<i4"))
+    d = f.create_dataset("dattr", data=np.arange(4, dtype="<i4"))
+    for i in range(12):
+        d.attrs["a%d" % i] = np.int32(i)
+with h5py.File(tmp + "/soft.h5", "w", libver="latest") as f:
+    f.create_dataset("d", data=np.arange(4, dtype="<i4"))
+    f["s"] = h5py.SoftLink("/d")
+with h5py.File(tmp + "/latest_contig.h5", "w", libver="latest") as f:
+    f.create_dataset("d", data=np.arange(6, dtype="<i4"))
+PYFI
+  cp "$TMP/latest.h5" "$TMP/corrupt_latest.h5"
+  python3 - "$TMP/corrupt_latest.h5" <<'PYCK'
+import sys
+p = sys.argv[1]
+b = bytearray(open(p, "rb").read())
+b[60] ^= 0xFF
+open(p, "wb").write(b)
+PYCK
+
+  "$BIN/list_group" "$TMP/latest.h5" / | LC_ALL=C sort > "$TMP/got_latest_root.txt"
+  printf 'contig\ndattr\ngrp\noctet\nordered\ntimes\n' > "$TMP/want_latest_root.txt"
+  if cmp -s "$TMP/got_latest_root.txt" "$TMP/want_latest_root.txt"; then
+    ok "latest root listing"
+  else
+    no "latest root listing"
+  fi
+  "$BIN/list_group" "$TMP/latest.h5" /octet | LC_ALL=C sort > "$TMP/got_octet.txt"
+  printf 'd0\nd1\nd2\nd3\nd4\nd5\nd6\nd7\n' > "$TMP/want_octet.txt"
+  if cmp -s "$TMP/got_octet.txt" "$TMP/want_octet.txt"; then
+    ok "latest OCHK group listing"
+  else
+    no "latest OCHK group listing"
+  fi
+  "$BIN/list_group" "$TMP/latest.h5" /ordered | LC_ALL=C sort > "$TMP/got_ordered.txt"
+  printf 'x0\nx1\nx2\n' > "$TMP/want_ordered.txt"
+  if cmp -s "$TMP/got_ordered.txt" "$TMP/want_ordered.txt"; then
+    ok "latest creation-order group listing"
+  else
+    no "latest creation-order group listing"
+  fi
+
+  for D in /contig /grp/chunked /grp/fixed /grp/big /grp/unfilt \
+           /grp/single_plain /grp/shuffled /times \
+           /octet/d0 /ordered/x1 /dattr; do
+    "$BIN/read_dataset" "$TMP/latest.h5" "$D" > "$TMP/got_latest.bin" 2>/dev/null || {
+      no "latest read $D runs"
+      continue
+    }
+    python3 -c "import h5py,sys; f=h5py.File('$TMP/latest.h5','r'); sys.stdout.buffer.write(f['$D'][...].tobytes())" > "$TMP/want_latest.bin"
+    if cmp -s "$TMP/got_latest.bin" "$TMP/want_latest.bin"; then
+      ok "latest bytes $D"
+    else
+      no "latest bytes $D"
+    fi
+  done
+
+  "$BIN/list_attrs" "$TMP/latest.h5" /contig > "$TMP/got_latest_attrs.txt"
+  printf 'a\nb\n' > "$TMP/want_latest_attrs.txt"
+  if cmp -s "$TMP/got_latest_attrs.txt" "$TMP/want_latest_attrs.txt"; then
+    ok "latest compact attribute listing"
+  else
+    no "latest compact attribute listing"
+  fi
+  if "$BIN/read_attr" "$TMP/latest.h5" /contig a | od -An -tx1 |
+       tr -d ' \n' | grep -q '^07000000$'; then
+    ok "latest int attribute value"
+  else
+    no "latest int attribute value"
+  fi
+  if "$BIN/read_attr" "$TMP/latest.h5" / root | od -An -tx1 |
+       tr -d ' \n' | grep -q '^feff$'; then
+    ok "latest root attribute value"
+  else
+    no "latest root attribute value"
+  fi
+
+  if "$BIN/list_group" "$TMP/dense.h5" /dense 2>&1 | grep -q UNSUPPORTED; then
+    ok "dense group refused"
+  else
+    no "dense group refused"
+  fi
+  if "$BIN/list_attrs" "$TMP/dense.h5" /dattr 2>&1 | grep -q UNSUPPORTED; then
+    ok "dense attributes refused"
+  else
+    no "dense attributes refused"
+  fi
+  if "$BIN/list_group" "$TMP/soft.h5" / 2>&1 | grep -q UNSUPPORTED; then
+    ok "soft link refused"
+  else
+    no "soft link refused"
+  fi
+  if "$BIN/read_dataset" "$TMP/corrupt_latest.h5" /contig 2>&1 |
+       grep -q BAD_CHECKSUM; then
+    ok "corrupt v2 checksum refused"
+  else
+    no "corrupt v2 checksum refused"
+  fi
+  if h5dump -H "$TMP/latest_contig.h5" > /dev/null 2>&1; then
+    ok "h5dump accepts latest contiguous fixture"
+  else
+    no "h5dump accepts latest contiguous fixture"
+  fi
+else
+  echo "skip: python3+h5py absent, latest-format oracle skipped"
 fi
 
 echo "e2e: $pass passed, $fail failed"

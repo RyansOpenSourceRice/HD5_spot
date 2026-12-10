@@ -1,4 +1,4 @@
-# DESIGN — hd5_spot v0.10.0
+# DESIGN — hd5_spot v0.11.0
 
 Audience: the next maintainer re-deriving the architecture. `SPECIFICATION.md`
 is the contract; this file is the reasoning. `ROADMAP.md` is the direction.
@@ -15,9 +15,9 @@ offset arithmetic guarded against 64-bit wrap in the SPARK contracts.
 
 ## Why the SPARK boundary sits where it does
 
-- `Hd5_Spot`, `Superblock`, `Dataset`, `Symbol`, `Attributes`,
-  `Writer`: `SPARK_Mode => On`. Pure buffer math, provable at Silver
-  today, higher levels later.
+- `Hd5_Spot`, `Superblock`, `Dataset`, `Object_Header`, `Links`,
+  `Fixed_Array`, `Symbol`, `Attributes`, `Writer`: `SPARK_Mode => On`.
+  Pure buffer math, provable at Silver today, higher levels later.
 - `Stream_File`: `SPARK_Mode => Off`. It wraps `Ada.Streams.Stream_IO`,
   which is outside the SPARK subset. It does no parsing — it moves bytes
   into caller buffers and converts OS failures to `Error_Kind`.
@@ -442,6 +442,56 @@ does not depend on which entry point is used.
 
 Result on a cold run: flow 266 checks proved, Silver 1,489 checks
 proved, zero unproved, peak engine RSS 987 MiB.
+
+## Why modern-format reads are a separate parser layer (v0.11.0)
+
+h5py with `libver='latest'` (measured on h5py 3.16 / HDF5 2.0)
+changes more than the header prefix:
+
+- Object headers become `OHDR` v2: flags 0x00/0x01 (1/2-byte chunk
+  size), 0x0C with `track_order` (2-byte creation order on every
+  packed 4-byte message header), 0x21 with `track_times` (four 32-bit
+  timestamps). Messages are packed (`type:1, size:2, flags:1`) with
+  no padding, chunk 0 ends in a 4-byte Jenkins checksum, and
+  continuation blocks are `OCHK` with their own checksum; the
+  continuation length includes both signature and checksum.
+- Groups become new-style: Link Info (0x0002) with undefined
+  fractal-heap/name-index addresses, Group Info (0x000A), and compact
+  Link messages (0x0006). An eight-link group spilled into an 81-byte
+  `OCHK` block; twelve links switch to dense storage (defined heap
+  and v2 B-tree addresses) and are refused rather than shown empty.
+- Dataspaces are version 2 (`ver, rank, flags, type`), and filter
+  pipelines are version 2 for built-ins (id < 256 omits the name
+  field; `02 01 | id | flags | nvalues | level`).
+- Chunked layouts are version 5 with a chunk-dimension encoded width
+  and an index type. A one-chunk dataset uses Single Chunk (type 1);
+  a fixed-dimension multi-chunk dataset uses Fixed Array (type 3,
+  `FAHD` + `FADB`, checksums, entries `address | chunk size | mask`).
+  Layout v4 uses the variable "unfiltered size + 1" chunk-size width;
+  v5 uses Size of Offsets. Implicit, extensible-array, and v2 B-tree
+  indexes stay Unsupported.
+
+The reader normalizes v2/OCHK chunks into the existing v1-shaped
+image (8-byte aligned messages, fake v1 prefix), so `Symbol`,
+`Dataset`, and `Attributes` keep one walker shape. The checksum work
+exposed a latent lookup3 bug: the reference loops `while length >
+12`, so a length divisible by 12 keeps its last block for the tail
+switch *and then* calls `Final`; the old code mixed that block and
+finalized a zero tail. A real 6,276-byte `OCHK` checksum pinned the
+fix (12-byte vector `0x5E4AA593`, 24-byte `0x9C0ADD53`). Two more
+real-format bugs were fixed on the way: attribute message version 3
+has a 9-byte header (one charset byte, no reserved bytes), and its
+scalar dataspace may be version 2. Attribute Info with a defined heap
+address now reports Unsupported instead of looking attribute-free.
+
+Caps stay fixed: chunk 0 plus continuations at most 4 KiB, at most
+8 continuation blocks, 64 chunk
+entries, 1 MiB logical chunks, and 1 KiB message bodies. The Fixed
+Array is accepted only unpaged; a larger array needs data-block pages
+and is a later milestone. A cold gate after v0.11.0: flow 388
+checks, Silver 2,669 checks, zero unproved, HD5-toolchain peak RSS
+2.2 GiB (hard 6 GiB cap; the script's own sampler also counted a
+concurrent unrelated proof job, so the HD5-only figure is reported).
 
 ## Why compat is differential against h5py and hdf5-tools
 

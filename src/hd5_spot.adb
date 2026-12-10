@@ -100,8 +100,8 @@ package body Hd5_Spot is
         16#DEAD_BEEF# + Unsigned_32 (Buf'Length);
       B     : Unsigned_32 := A;
       C     : Unsigned_32 := A;
-      Full  : constant Natural := Buf'Length / 12;
-      Tail  : constant Natural := Buf'Length - Full * 12;
+      Full  : Natural := Buf'Length / 12;
+      Tail  : Natural := Buf'Length - Full * 12;
       P     : Buffer_Index := Buf'First;
       T0    : Unsigned_8 := 0;
       T1    : Unsigned_8 := 0;
@@ -114,7 +114,19 @@ package body Hd5_Spot is
       T8    : Unsigned_8 := 0;
       T9    : Unsigned_8 := 0;
       T10   : Unsigned_8 := 0;
+      T11   : Unsigned_8 := 0;
    begin
+      --  Reference lookup3 loops while the remaining length is greater
+      --  than 12, then folds the final 1..12 bytes through the tail
+      --  switch. A length that is an exact multiple of 12 therefore
+      --  keeps its last block for the tail (with final) instead of
+      --  mixing it and finalizing with a zero tail. Version-2 object
+      --  header chunks hit this case (a real 6,276-byte OCHK block
+      --  was the pinned vector).
+      if Tail = 0 and then Full > 0 then
+         Full := Full - 1;
+         Tail := 12;
+      end if;
       pragma Assert (Full * 12 <= Buf'Length);
       for K in 1 .. Full loop
          pragma Loop_Invariant (P = Buf'First + (K - 1) * 12);
@@ -163,6 +175,9 @@ package body Hd5_Spot is
       if Tail >= 11 then
          T10 := Buf (P + 10);
       end if;
+      if Tail >= 12 then
+         T11 := Buf (P + 11);
+      end if;
       A := A
         + Shift_Left (Unsigned_32 (T3), 24)
         + Shift_Left (Unsigned_32 (T2), 16)
@@ -174,6 +189,7 @@ package body Hd5_Spot is
         + Shift_Left (Unsigned_32 (T5), 8)
         + Unsigned_32 (T4);
       C := C
+        + Shift_Left (Unsigned_32 (T11), 24)
         + Shift_Left (Unsigned_32 (T10), 16)
         + Shift_Left (Unsigned_32 (T9), 8)
         + Unsigned_32 (T8);

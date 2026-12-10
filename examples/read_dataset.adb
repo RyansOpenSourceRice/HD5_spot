@@ -3,9 +3,10 @@
 --
 --  read_dataset: stream a dataset's raw elements to stdout.
 --  Usage: read_dataset <file> </dataset-path> > out.bin
---  Contiguous and chunked (single-leaf, exact-division)
---  little-endian integer/float datasets, unfiltered plus
---  shuffle/deflate filtered (single-leaf, 1 MiB chunk cap).
+--  Version-1 and version-2 object headers, contiguous and chunked
+--  (v1 B-tree, Single Chunk, or unpaged Fixed Array) little-endian
+--  integer/float datasets, unfiltered plus shuffle/deflate filtered
+--  (1 MiB logical chunk cap).
 
 with Ada.Command_Line; use Ada.Command_Line;
 with Ada.Text_IO; use Ada.Text_IO;
@@ -88,7 +89,7 @@ begin
          Plan : Dataset.Chunk_Plan;
       begin
          Hd5_Spot.Groups.Resolve_Chunk_List
-           (H, View, Super.Size_Of_Offsets, Plan, Error);
+           (H, View, Super.Size_Of_Offsets, Super.Size_Of_Lengths, Plan, Error);
          if Error /= None then
             Put_Line (Standard_Error, "dataset: " & Error'Image);
             Hd5_Spot.Stream_File.Close (H);

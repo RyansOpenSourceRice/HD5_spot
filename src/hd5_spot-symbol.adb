@@ -35,11 +35,11 @@ package body Hd5_Spot.Symbol is
       P := Hdr_Pos + 16;
       for M in 1 .. 64 loop
          pragma Loop_Invariant (P >= Hdr_Pos + 16);
-         pragma Loop_Invariant (P <= Hdr_Pos + 16 + 135 * (M - 1));
+         pragma Loop_Invariant (P <= Hdr_Pos + 16 + 1_032 * (M - 1));
          exit when M > Natural (Msg_Count);
          --  Same two-stage bound as Dataset.Locate. Messages above
-         --  120 bytes are out of the Phase-1 window (Unsupported),
-         --  which keeps every cursor step provably in range.
+         --  1 KiB are out of scope (Unsupported), which keeps every
+         --  cursor step provably in range.
          if P + 7 > Buf'Last then
             Error := Truncated;
             return;
@@ -47,7 +47,7 @@ package body Hd5_Spot.Symbol is
          M_Type := Get_U16_LE (Buf, P);
          M_Size := Get_U16_LE (Buf, P + 2);
 
-         if M_Size > 120 then
+         if M_Size > 1_024 then
             Error := Unsupported;
             return;
          end if;

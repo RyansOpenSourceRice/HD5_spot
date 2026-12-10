@@ -9,6 +9,58 @@ package body Hd5_Spot.Attributes is
    --  Object header blocks above this are Unsupported (same cap as
    --  the Groups reader, so every walk fits its chunk).
 
+   function Undefined_Offset (S_Off : Natural) return Unsigned_64 is
+     (case S_Off is
+         when 2 => 16#FFFF#,
+         when 4 => 16#FFFF_FFFF#,
+         when others => Unsigned_64'Last)
+   with Inline;
+
+   --  Attribute Info message 0x0015: a defined fractal-heap address
+   --  means the attributes are stored densely (fractal heap + v2
+   --  B-tree). That layout is Unsupported; returning it here keeps a
+   --  dense object from looking as if it had no attributes.
+   procedure Check_Attribute_Info
+     (Buf     : Byte_Buffer;
+      P       : Buffer_Index;
+      S_Off   : Natural;
+      M_Size  : Natural;
+      Error   : out Error_Kind)
+   with
+     Pre => S_Off in 2 | 4 | 8
+       and then M_Size in 2 .. Max_Attr_Msg
+       and then P >= Buf'First
+       and then P + 8 + Buffer_Index (M_Size) <= Buf'Last + 1
+       and then Buf'Last <= Buffer_Index'Last - 16_384
+   is
+      Flags : Unsigned_8;
+      Need  : Natural;
+      Heap_At : Buffer_Index;
+   begin
+      Error := Bad_Layout;
+      if M_Size < 2 then
+         return;
+      end if;
+      if Buf (P + 8) /= 0 then
+         Error := Bad_Version;
+         return;
+      end if;
+      Flags := Buf (P + 9);
+      Need := 2 + (if (Flags and 16#01#) /= 0 then 8 else 0) + S_Off;
+      if M_Size < Need then
+         return;
+      end if;
+      Heap_At := P + 8 + 2
+        + (if (Flags and 16#01#) /= 0 then 8 else 0);
+      if Get_Offset_LE (Buf, Heap_At, S_Off)
+        /= Undefined_Offset (S_Off)
+      then
+         Error := Unsupported;
+         return;
+      end if;
+      Error := None;
+   end Check_Attribute_Info;
+
    function Pad8 (N : Natural) return Natural is
      ((N + 7) / 8 * 8)
    with
@@ -81,7 +133,9 @@ package body Hd5_Spot.Attributes is
          return;
       end if;
 
-      Fixed := (if Version = 3 then 12 else 8);
+      --  Version 3 adds one Name Character Set Encoding byte after
+      --  the three size fields; there are no reserved bytes.
+      Fixed := (if Version = 3 then 9 else 8);
       if Body_Size < Fixed then
          return;
       end if;
@@ -280,15 +334,32 @@ package body Hd5_Spot.Attributes is
          return;
       end if;
 
-      --  Dataspace description, scalar only: version 1, rank 0,
-      --  no maxima, no permutation. Anything else (arrays, shared
-      --  references) is a later milestone.
-      if Space_Size < 8 or else Space_Off + 8 > Body_Size then
+      --  Dataspace description, scalar only: version 1 (8-byte
+      --  header) or version 2 (4-byte header, type byte 0),
+      --  rank 0, no maxima, no permutation. Anything else (arrays,
+      --  shared references) is a later milestone.
+      if Space_Size < 4 or else Space_Off + 4 > Body_Size then
          Error := Bad_Layout;
          return;
       end if;
-      if Buf (Body_Pos + Buffer_Index (Space_Off)) /= 1
-        or else Buf (Body_Pos + Buffer_Index (Space_Off + 1)) /= 0
+      declare
+         Ver : constant Unsigned_8 :=
+           Buf (Body_Pos + Buffer_Index (Space_Off));
+      begin
+         if Ver = 1 then
+            if Space_Size < 8 or else Space_Off + 8 > Body_Size then
+               Error := Bad_Layout;
+               return;
+            end if;
+         elsif Ver = 2 then
+            if Buf (Body_Pos + Buffer_Index (Space_Off + 3)) /= 0 then
+               return;
+            end if;
+         else
+            return;
+         end if;
+      end;
+      if Buf (Body_Pos + Buffer_Index (Space_Off + 1)) /= 0
         or else Buf (Body_Pos + Buffer_Index (Space_Off + 2)) /= 0
       then
          return;
@@ -316,7 +387,7 @@ package body Hd5_Spot.Attributes is
       Count   : out Natural;
       Error   : out Error_Kind)
    is
-      pragma Unreferenced (S_Off, S_Len);
+      pragma Unreferenced (S_Len);
       Msg_Count : Unsigned_16;
       Hdr_Size  : Unsigned_32;
       Total     : Natural;
@@ -382,6 +453,23 @@ package body Hd5_Spot.Attributes is
             return;
          end if;
 
+         if M_Type = Msg_Attribute_Info then
+            if M_Size < 2 then
+               Error := Bad_Layout;
+               return;
+            end if;
+            declare
+               IE : Error_Kind;
+            begin
+               Check_Attribute_Info
+                 (Buf, P, S_Off, Natural (M_Size), IE);
+               if IE /= None then
+                  Error := IE;
+                  return;
+               end if;
+            end;
+         end if;
+
          if M_Type = Msg_Attribute and then M_Size >= 8 then
             if Count = Max_Attrs then
                Error := Unsupported;
@@ -418,7 +506,7 @@ package body Hd5_Spot.Attributes is
       Data_Len   : out Natural;
       Error      : out Error_Kind)
    is
-      pragma Unreferenced (S_Off, S_Len);
+      pragma Unreferenced (S_Len);
       Msg_Count : Unsigned_16;
       Hdr_Size  : Unsigned_32;
       Total     : Natural;
@@ -483,6 +571,23 @@ package body Hd5_Spot.Attributes is
          if P + 8 + Natural (M_Size) > Hdr_End then
             Error := Truncated;
             return;
+         end if;
+
+         if M_Type = Msg_Attribute_Info then
+            if M_Size < 2 then
+               Error := Bad_Layout;
+               return;
+            end if;
+            declare
+               IE : Error_Kind;
+            begin
+               Check_Attribute_Info
+                 (Buf, P, S_Off, Natural (M_Size), IE);
+               if IE /= None then
+                  Error := IE;
+                  return;
+               end if;
+            end;
          end if;
 
          if M_Type = Msg_Attribute and then M_Size >= 8 then
