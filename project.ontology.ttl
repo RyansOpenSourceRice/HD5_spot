@@ -114,7 +114,11 @@ pref:M_V100 a pref:Milestone ;
     pref:status "complete" .
 
 pref:M_V110 a pref:Milestone ;
-    rdfs:label "v0.11.0+ object header v2, compact datasets, dense attributes" ;
+    rdfs:label "v0.11.0 modern-format reads (object header v2, compact links, Single/Fixed Array indexes)" ;
+    pref:status "complete" .
+
+pref:M_V120 a pref:Milestone ;
+    rdfs:label "v0.12.0+ dense groups/attributes, remaining chunk indexes, compact datasets, shared messages" ;
     pref:status "not-started" .
 
 pref:D_StreamingFirst a pref:Decision ;

@@ -45,6 +45,17 @@ package Hd5_Spot.Dataset is
       Chunk_Bytes : Unsigned_64;
    end record;
 
+   --  How a chunked layout locates its chunks. Version-3 layouts use
+   --  the v1 B-tree leaf; version-4/5 layouts use one of the modern
+   --  indexes. Single and Fixed Array are supported; the remaining
+   --  index types (implicit, extensible array, v2 B-tree) are
+   --  Unsupported and never produce a view.
+   type Chunk_Index_Kind is
+     (Index_None,
+      Index_V1_Btree,
+      Index_Single,
+      Index_Fixed_Array);
+
    type Dataset_View is record
       Rank        : Natural;
       Dims        : Dim_Array;
@@ -58,6 +69,13 @@ package Hd5_Spot.Dataset is
       Is_Filtered : Boolean;
       Has_Shuffle : Boolean;
       Has_Deflate : Boolean;
+      Chunk_Index : Chunk_Index_Kind;
+      Index_Addr  : File_Offset;
+      Index_Page_Bits : Natural;
+      Chunk_Count : Natural;
+      Chunk_Bytes : Unsigned_64;
+      Single_Stored : Unsigned_32;
+      Layout_Version : Natural;
    end record;
 
    function Valid_Datatype (D : Datatype_Info) return Boolean is
@@ -82,7 +100,9 @@ package Hd5_Spot.Dataset is
    --  all maxima when the flag is set); permutation indices are
    --  Unsupported. The chunk should span the header block; the walk
    --  stops with Truncated if a message is not fully inside.
-   --  Messages above 120 bytes are Unsupported (rank ~6 ceiling).
+   --  Messages above 1 KiB are Unsupported (the supported attribute
+   --  subset stays far below that; larger messages belong to
+   --  out-of-scope features and are refused rather than skipped).
    procedure Locate
      (Buf     : Byte_Buffer;
       Hdr_Pos : Buffer_Index;
@@ -95,7 +115,7 @@ package Hd5_Spot.Dataset is
        and then S_Len in 2 | 4 | 8
        and then Hdr_Pos >= Buf'First
        and then Hdr_Pos + 23 <= Buf'Last + 1
-       and then Buf'Last <= Buffer_Index'Last - 16_384;
+       and then Buf'Last <= Buffer_Index'Last - 70_000;
 
    --  Parse one version-1 chunk B-tree node (type 1, level 0) held
    --  in Buf at Node_Pos. Accepts exactly one used entry with filter

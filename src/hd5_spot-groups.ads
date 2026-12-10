@@ -31,15 +31,19 @@ package Hd5_Spot.Groups is
    type Link_Array is
      array (Positive range 1 .. Max_Links) of Link_Info;
 
-   Max_Chain_Blocks : constant Positive := 4;
-   --  Continuation blocks followed per header read.
+   Max_Chain_Blocks : constant Positive := 8;
+   --  Continuation blocks followed per header read (modern
+   --  writers chain many small OCHK blocks; the assembled image
+   --  cap still bounds total metadata).
 
-   --  Read one version-1 object header plus any continuation blocks
+   --  Read one version-1 or version-2 object header plus any
+   --  continuation blocks (raw v1 blocks or checksummed OCHK blocks)
    --  into a single normalized image: a v1 prefix (version 1,
    --  message count, message-area size) then 8-byte aligned
    --  messages, continuation messages consumed. Buf should hold
-   --  Symbol.Header_Chunk bytes; over-cap images, deeper chains,
-   --  and version-2 headers are Unsupported, short reads Io_Error.
+   --  Symbol.Header_Chunk bytes; over-cap images and deeper chains
+   --  are Unsupported, short reads Io_Error, checksum mismatches
+   --  Bad_Checksum.
    procedure Read_Header
      (H           : Stream_File.Handle;
       Header_Addr : File_Offset;
@@ -123,17 +127,19 @@ package Hd5_Spot.Groups is
       Data_Addr : out File_Offset;
       Error     : out Error_Kind);
 
-   --  Resolve a chunked dataset (one leaf B-tree node) into a
-   --  validated chunk map. Accepts 1 .. Dataset.Max_Chunks chunks
-   --  with exact division (unfiltered or shuffle/deflate filtered,
-   --  stored sizes in the plan); deeper trees, partial edges,
-   --  other-filtered, sparse or overlapping maps are
+   --  Resolve a chunked dataset (v1 B-tree leaf, Single Chunk, or
+   --  unpaged Fixed Array) into a validated chunk map. Accepts
+   --  1 .. Dataset.Max_Chunks chunks with exact division
+   --  (unfiltered or shuffle/deflate filtered, stored sizes in the
+   --  plan); deeper trees, implicit/extensible/v2-B-tree indexes,
+   --  partial edges, other-filtered, sparse or overlapping maps are
    --  Unsupported/Truncated/Io_Error (never a misread). View must
    --  have Is_Chunked set by Dataset.Locate.
    procedure Resolve_Chunk_List
      (H     : Stream_File.Handle;
       View  : Dataset.Dataset_View;
       S_Off : Natural;
+      S_Len : Natural;
       Plan  : out Dataset.Chunk_Plan;
       Error : out Error_Kind);
 

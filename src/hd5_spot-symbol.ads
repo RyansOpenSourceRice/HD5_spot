@@ -46,7 +46,7 @@ package Hd5_Spot.Symbol is
      Pre => Hdr_Pos >= Buf'First
        and then Hdr_Pos + 23 <= Buf'Last + 1
        and then S_Off in 2 | 4 | 8
-       and then Buf'Last <= Buffer_Index'Last - 16_384;
+       and then Buf'Last <= Buffer_Index'Last - 70_000;
 
    type Btree_Head is record
       Node_Type    : Unsigned_8;

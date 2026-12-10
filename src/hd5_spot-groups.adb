@@ -4,6 +4,9 @@
 pragma SPARK_Mode (Off);
 
 with Hd5_Spot.Filters;
+with Hd5_Spot.Fixed_Array;
+with Hd5_Spot.Links;
+with Hd5_Spot.Object_Header;
 with System.Address_To_Access_Conversions;
 with System.Storage_Elements;
 
@@ -13,6 +16,7 @@ package body Hd5_Spot.Groups is
      new System.Address_To_Access_Conversions (Unsigned_8);
 
    use Hd5_Spot.Stream_File;
+   use type Dataset.Chunk_Index_Kind;
 
    Name_Read : constant := 257;
    --  Bytes fetched per link name: longest accepted name plus NUL.
@@ -20,6 +24,13 @@ package body Hd5_Spot.Groups is
    function Valid_Sizes (S_Off, S_Len : Natural) return Boolean is
      ((S_Off = 2 or else S_Off = 4 or else S_Off = 8)
       and then (S_Len = 2 or else S_Len = 4 or else S_Len = 8));
+
+   function Undefined_Offset (S_Off : Natural) return Unsigned_64 is
+     (case S_Off is
+         when 2 => 16#FFFF#,
+         when 4 => 16#FFFF_FFFF#,
+         when others => Unsigned_64'Last)
+   with Inline;
 
    --  Read exactly Len bytes at Addr into Buf (1 .. Len).
    procedure Read_Exact
@@ -38,12 +49,294 @@ package body Hd5_Spot.Groups is
       Read_At (H, Addr, Buf (Buf'First .. Buf'First + Len - 1), Error);
    end Read_Exact;
 
+   --  Read a version-2 object header (OHDR) and its OCHK continuation
+   --  blocks into the same normalized v1-shaped image the version-1
+   --  path produces. Every chunk checksum is verified. Packed
+   --  4-byte message headers (plus the optional 2-byte creation
+   --  order) are expanded to the 8-byte aligned form; NIL messages
+   --  are dropped and continuations are queued. Over-cap images,
+   --  deeper chains, and shared messages are Unsupported.
+   procedure Read_Header_V2
+     (H           : Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      Buf         : out Byte_Buffer;
+      Last        : out Natural;
+      Error       : out Error_Kind)
+   is
+      Head  : Byte_Buffer (1 .. 40) := [others => 0];
+      Stage : Byte_Buffer (1 .. Buffer_Index (Header_Chunk)) :=
+        [others => 0];
+      Info  : Object_Header.Prefix_Info;
+      Prefix_Len : Natural;
+      Total      : Natural;
+      Img_Used   : Natural := 0;
+      Msg_N      : Natural := 0;
+      Q_Addr     : array (1 .. Max_Chain_Blocks) of File_Offset;
+      Q_Len      : array (1 .. Max_Chain_Blocks) of Natural;
+      Q_N        : Natural := 0;
+      Q_I        : Natural := 1;
+      E          : Error_Kind;
+      Base       : Buffer_Index;
+
+      procedure Walk
+        (Start_Pos : Natural;
+         End_Pos   : Natural;
+         Corder    : Boolean)
+      is
+         P    : Buffer_Index := Buffer_Index (Start_Pos);
+         Done : Boolean;
+         Msg  : Object_Header.V2_Message;
+         WE   : Error_Kind;
+      begin
+         loop
+            Object_Header.Next_V2_Message
+              (Stage, P, Buffer_Index (End_Pos), Corder,
+               Done, Msg, WE);
+            if WE /= None then
+               Error := WE;
+               return;
+            end if;
+            exit when Done;
+
+            if Msg.M_Type = Msg_Continuation then
+               if Msg.Size < S_Off + S_Len then
+                  Error := Bad_Offset;
+                  return;
+               end if;
+               declare
+                  Off : constant Unsigned_64 :=
+                    Get_Offset_LE (Stage, Msg.Data_At, S_Off);
+                  Len : constant Unsigned_64 :=
+                    Get_Offset_LE
+                      (Stage, Msg.Data_At + Buffer_Index (S_Off), S_Len);
+               begin
+                  if Len = 0 then
+                     null;
+                  elsif Off = Undefined_Offset (S_Off)
+                    or else Off > Unsigned_64'Last - Len
+                  then
+                     Error := Bad_Offset;
+                     return;
+                  elsif Len > Unsigned_64 (Header_Chunk) then
+                     Error := Unsupported;
+                     return;
+                  elsif Q_N = Max_Chain_Blocks then
+                     Error := Unsupported;
+                     return;
+                  else
+                     Q_N := Q_N + 1;
+                     Q_Addr (Q_N) := Off;
+                     Q_Len (Q_N) := Natural (Len);
+                  end if;
+               end;
+            elsif Msg.M_Type = 0 then
+               null;
+            else
+               if (Msg.Flags and 16#02#) /= 0 then
+                  --  Shared message: the body is a location, not the
+                  --  message itself.
+                  Error := Unsupported;
+                  return;
+               end if;
+               declare
+                  Adv : constant Integer :=
+                    8 + Integer (Msg.Size)
+                    + ((-(Integer (Msg.Size))) mod 8);
+                  Img_At : constant Buffer_Index :=
+                    Base + Buffer_Index (16 + Img_Used);
+               begin
+                  if Msg_N = 64
+                    or else Img_Used + Adv > Buf'Length - 16
+                  then
+                     Error := Unsupported;
+                     return;
+                  end if;
+                  Buf (Img_At) := Unsigned_8 (Msg.M_Type and 16#FF#);
+                  Buf (Img_At + 1) := 0;
+                  Buf (Img_At + 2) := Unsigned_8 (Msg.Size mod 256);
+                  Buf (Img_At + 3) := Unsigned_8 (Msg.Size / 256);
+                  Buf (Img_At + 4) := Msg.Flags;
+                  Buf (Img_At + 5) := 0;
+                  Buf (Img_At + 6) := 0;
+                  Buf (Img_At + 7) := 0;
+                  for I in 1 .. Msg.Size loop
+                     Buf (Img_At + Buffer_Index (7 + I)) :=
+                       Stage (Msg.Data_At + Buffer_Index (I) - 1);
+                  end loop;
+                  for I in Msg.Size + 1 .. Adv - 8 loop
+                     Buf (Img_At + Buffer_Index (7 + I)) := 0;
+                  end loop;
+                  Img_Used := Img_Used + Adv;
+                  Msg_N := Msg_N + 1;
+               end;
+            end if;
+            P := Msg.Next;
+            exit when P > Buffer_Index (End_Pos);
+         end loop;
+      end Walk;
+
+   begin
+      Last := Natural (Buf'First) - 1;
+      Error := Io_Error;
+      if Buf'Length < 24 then
+         Error := Bad_Offset;
+         return;
+      end if;
+      if not Valid_Sizes (S_Off, S_Len) then
+         Error := Bad_Offset;
+         return;
+      end if;
+      for I in Buf'Range loop
+         Buf (I) := 0;
+      end loop;
+      Base := Buf'First;
+
+      --  First eight bytes: signature, version, flags. The optional
+      --  prefix fields follow, so the exact prefix length is known
+      --  before the rest is read.
+      Read_Exact (H, Header_Addr, Head (1 .. 8), 8, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if Head (1 .. 4) /= Object_Header.Header_Magic then
+         Error := Bad_Signature;
+         return;
+      end if;
+      if Head (5) /= 2 then
+         Error := Bad_Version;
+         return;
+      end if;
+      declare
+         F     : constant Unsigned_8 := Head (6);
+         Width : constant Natural :=
+           (case F and 3 is
+               when 0 => 1,
+               when 1 => 2,
+               when 2 => 4,
+               when others => 8);
+         PL    : constant Natural :=
+           6
+           + (if (F and 16#20#) /= 0 then 16 else 0)
+           + (if (F and 16#10#) /= 0 then 4 else 0)
+           + Width;
+      begin
+         if PL > Head'Length then
+            Error := Unsupported;
+            return;
+         end if;
+         if PL > 8 then
+            Read_Exact
+              (H, Header_Addr + File_Offset (8),
+               Head (9 .. Buffer_Index (PL)), PL - 8, E);
+            if E /= None then
+               Error := E;
+               return;
+            end if;
+         end if;
+         Object_Header.Parse_V2_Prefix
+           (Head (1 .. Buffer_Index (PL)), Head'First, Info, E);
+         if E /= None then
+            Error := E;
+            return;
+         end if;
+         Prefix_Len := PL;
+      end;
+
+      Total := Info.Total_Length;
+      if Total < Prefix_Len + 4 or else Total > Header_Chunk then
+         Error := Unsupported;
+         return;
+      end if;
+      for I in 1 .. Prefix_Len loop
+         Stage (Buffer_Index (I)) := Head (Buffer_Index (I));
+      end loop;
+      Read_Exact
+        (H, Header_Addr + File_Offset (Prefix_Len),
+         Stage (Buffer_Index (Prefix_Len + 1) .. Buffer_Index (Total)),
+         Total - Prefix_Len, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if not Object_Header.Checksum_OK (Stage, Stage'First, Total) then
+         Error := Bad_Checksum;
+         return;
+      end if;
+      Error := None;
+      Walk (Prefix_Len + 1, Total - 4, Info.Has_Creation_Order);
+      if Error /= None then
+         return;
+      end if;
+
+      while Q_I <= Q_N loop
+         declare
+            Len : constant Natural := Q_Len (Q_I);
+         begin
+            if Len < 8 then
+               Error := Bad_Offset;
+               return;
+            elsif Len > Header_Chunk then
+               Error := Unsupported;
+               return;
+            end if;
+            Read_Exact
+              (H, Q_Addr (Q_I), Stage (1 .. Buffer_Index (Len)), Len, E);
+            if E /= None then
+               Error := E;
+               return;
+            end if;
+            if Stage (1 .. 4) /= Object_Header.Chunk_Magic then
+               Error := Bad_Signature;
+               return;
+            end if;
+            if not Object_Header.Checksum_OK
+              (Stage, Stage'First, Len)
+            then
+               Error := Bad_Checksum;
+               return;
+            end if;
+            Error := None;
+            Walk (5, Len - 4, Info.Has_Creation_Order);
+            if Error /= None then
+               return;
+            end if;
+         end;
+         Q_I := Q_I + 1;
+      end loop;
+
+      --  Fake v1 prefix over the assembled messages.
+      Buf (Base) := 1;
+      Buf (Base + 1) := 0;
+      Buf (Base + 2) := Unsigned_8 (Msg_N);
+      Buf (Base + 3) := Unsigned_8 (Shift_Right (Unsigned_16 (Msg_N), 8));
+      Buf (Base + 4) := 0;
+      Buf (Base + 5) := 0;
+      Buf (Base + 6) := 0;
+      Buf (Base + 7) := 0;
+      Buf (Base + 8) := Unsigned_8 (Unsigned_32 (Img_Used) and 16#FF#);
+      Buf (Base + 9) :=
+        Unsigned_8 ((Shift_Right (Unsigned_32 (Img_Used), 8)) and 16#FF#);
+      Buf (Base + 10) :=
+        Unsigned_8 ((Shift_Right (Unsigned_32 (Img_Used), 16)) and 16#FF#);
+      Buf (Base + 11) :=
+        Unsigned_8 ((Shift_Right (Unsigned_32 (Img_Used), 24)) and 16#FF#);
+      Buf (Base + 12) := 0;
+      Buf (Base + 13) := 0;
+      Buf (Base + 14) := 0;
+      Buf (Base + 15) := 0;
+      Last := Natural (Base) + 16 + Img_Used - 1;
+      Error := None;
+   end Read_Header_V2;
+
    --  Read one version-1 object header plus any continuation blocks
    --  into a single normalized image: a fake v1 prefix (version 1,
    --  message count, message-area size) then 8-byte aligned
-   --  messages, continuation messages consumed. Version-2 headers,
-   --  over-cap images, and deeper chains are Unsupported; short
-   --  reads are Io_Error.
+   --  messages, continuation messages consumed. Version-1 and
+   --  version-2 headers are both accepted; over-cap images and deeper
+   --  chains are Unsupported; short reads are Io_Error.
    procedure Read_Header
      (H           : Handle;
       Header_Addr : File_Offset;
@@ -84,7 +377,21 @@ package body Hd5_Spot.Groups is
          --  (prefix already verified), then each queued
          --  continuation block raw.
          if First then
-            Read_Exact (H, Cur_Addr, Prefix, 16, E);
+            --  The first four bytes distinguish the two header
+            --  versions: 1 (v1) or "OHDR" (v2). Read only eight
+            --  bytes first so a tiny v2 header near EOF is not
+            --  over-read.
+            Read_Exact (H, Cur_Addr, Prefix (1 .. 8), 8, E);
+            if E /= None then
+               Error := E;
+               return;
+            end if;
+            if Prefix (1 .. 4) = Object_Header.Header_Magic then
+               Read_Header_V2
+                 (H, Header_Addr, S_Off, S_Len, Buf, Last, Error);
+               return;
+            end if;
+            Read_Exact (H, Cur_Addr + 8, Prefix (9 .. 16), 8, E);
             if E /= None then
                Error := E;
                return;
@@ -261,6 +568,8 @@ package body Hd5_Spot.Groups is
       Snod_N   : Natural := 0;
       Name_Len : Natural;
       Total    : Natural := 0;
+      L_Arr    : Hd5_Spot.Links.Link_Array;
+      L_Count  : Natural;
    begin
       for L in Links'Range loop
          Links (L) := (Len => 0, Name => [others => ' '], Header_Addr => 0);
@@ -281,6 +590,37 @@ package body Hd5_Spot.Groups is
          Read_Header (H, Header_Addr, S_Off, S_Len, Hdr_Buf, Hdr_Last, E);
          if E /= None then
             Error := E;
+            return;
+         end if;
+         --  New-style groups advertise compact links through Link
+         --  Info; old-style groups carry a Symbol Table message.
+         --  Anything else (including dense link storage) refuses.
+         if Object_Header.Has_Message
+           (Hdr_Buf (Hdr_Buf'First .. Hdr_Last),
+            Hdr_Buf'First, Msg_Link_Info)
+         then
+            Hd5_Spot.Links.List_Compact
+              (Hdr_Buf (Hdr_Buf'First .. Hdr_Last), Hdr_Buf'First,
+               S_Off, S_Len, L_Arr, L_Count, E);
+            if E /= None then
+               Error := E;
+               return;
+            end if;
+            for I in 1 .. L_Count loop
+               Links (I).Len := L_Arr (I).Len;
+               Links (I).Header_Addr := L_Arr (I).Target;
+               for C in 1 .. L_Arr (I).Len loop
+                  Links (I).Name (C) := L_Arr (I).Name (C);
+               end loop;
+            end loop;
+            Count := L_Count;
+            Error := None;
+            return;
+         elsif not Object_Header.Has_Message
+           (Hdr_Buf (Hdr_Buf'First .. Hdr_Last),
+            Hdr_Buf'First, Msg_Symbol_Table)
+         then
+            Error := Unsupported;
             return;
          end if;
          Parse_Header
@@ -714,10 +1054,18 @@ package body Hd5_Spot.Groups is
      (H     : Stream_File.Handle;
       View  : Dataset.Dataset_View;
       S_Off : Natural;
+      S_Len : Natural;
       Plan  : out Dataset.Chunk_Plan;
       Error : out Error_Kind)
    is
       Node : Byte_Buffer (1 .. 8_192) := [others => 0];
+      FA_Hdr : Byte_Buffer (1 .. Fixed_Array.Max_Header_Bytes) :=
+        [others => 0];
+      FA_Blk : Byte_Buffer (1 .. Buffer_Index (Fixed_Array.Max_Block_Bytes)) :=
+        [others => 0];
+      FA_Info : Fixed_Array.Header_Info;
+      FA_HB : Natural;
+      FA_BB : Natural;
       E    : Error_Kind;
       Used : Natural;
       Key_Size : Natural;
@@ -733,7 +1081,7 @@ package body Hd5_Spot.Groups is
       if not View.Is_Chunked then
          return;
       end if;
-      if not Valid_Sizes (S_Off, 8) then
+      if not Valid_Sizes (S_Off, S_Len) then
          Error := Bad_Version;
          return;
       end if;
@@ -743,6 +1091,86 @@ package body Hd5_Spot.Groups is
          Error := Unsupported;
          return;
       end if;
+
+      if View.Chunk_Index = Dataset.Index_Single then
+         if View.Chunk_Count /= 1
+           or else View.Index_Addr = Undefined_Offset (S_Off)
+           or else View.Data_Size /= View.Chunk_Bytes
+         then
+            Error := Unsupported;
+            return;
+         end if;
+         if View.Is_Filtered then
+            if View.Single_Stored = 0
+              or else Unsigned_64 (View.Single_Stored)
+                > Unsigned_64 (Max_Stored_Chunk)
+            then
+               Error := Bad_Layout;
+               return;
+            end if;
+         elsif Unsigned_64 (View.Single_Stored) /= View.Chunk_Bytes then
+            Error := Bad_Layout;
+            return;
+         end if;
+         Plan.Entries (1) :=
+           (Origin      => [others => 0],
+            Addr        => View.Index_Addr,
+            Stored_Size => View.Single_Stored);
+         Plan.Count := 1;
+         Plan.Chunk_Bytes := View.Chunk_Bytes;
+         Error := None;
+         return;
+      elsif View.Chunk_Index = Dataset.Index_Fixed_Array then
+         FA_HB := Fixed_Array.Header_Bytes (S_Off, S_Len);
+         if FA_HB > FA_Hdr'Length then
+            Error := Unsupported;
+            return;
+         end if;
+         Stream_File.Read_At
+           (H, View.Index_Addr, FA_Hdr (1 .. Buffer_Index (FA_HB)), E);
+         if E /= None then
+            Error := E;
+            return;
+         end if;
+         Fixed_Array.Parse_Header
+           (FA_Hdr (1 .. Buffer_Index (FA_HB)), FA_Hdr'First,
+            S_Off, S_Len, FA_Info, E);
+         if E /= None then
+            Error := E;
+            return;
+         end if;
+         if FA_Info.Client /= (if View.Is_Filtered then 1 else 0) then
+            Error := Unsupported;
+            return;
+         end if;
+         if FA_Info.Max_Entries /= View.Chunk_Count then
+            Error := Unsupported;
+            return;
+         end if;
+         FA_BB := Fixed_Array.Block_Bytes
+           (S_Off, FA_Info.Max_Entries, FA_Info.Entry_Size);
+         if FA_BB > Fixed_Array.Max_Block_Bytes
+           or else FA_BB > FA_Blk'Length
+         then
+            Error := Unsupported;
+            return;
+         end if;
+         Stream_File.Read_At
+           (H, FA_Info.Data_Addr, FA_Blk (1 .. Buffer_Index (FA_BB)), E);
+         if E /= None then
+            Error := E;
+            return;
+         end if;
+         Fixed_Array.Parse_Block
+           (FA_Blk (1 .. Buffer_Index (FA_BB)), FA_Blk'First,
+            S_Off, View.Layout_Version, FA_Info, View, Plan, E);
+         Error := E;
+         return;
+      elsif View.Chunk_Index /= Dataset.Index_V1_Btree then
+         Error := Unsupported;
+         return;
+      end if;
+
       --  Two-step node read: 64-byte probe for the entry count,
       --  then the exact node (8 KiB prefix would run past EOF on
       --  small files since Read_At is exact).

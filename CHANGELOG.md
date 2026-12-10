@@ -5,6 +5,63 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-10
+
+### Added
+
+- Version-2 object headers (`OHDR`): all optional prefix fields
+  (timestamps, attribute phase values), 1/2/4/8-byte chunk-0 sizes,
+  packed 4-byte message headers, optional 2-byte creation order, gap
+  handling, and bounded `OCHK` continuation following. Every chunk
+  checksum is verified and a mismatch reports `Bad_Checksum`.
+- New-style compact groups: Link Info (`0x0002`), Group Info
+  (`0x000A`), and hard-link messages (`0x0006`) with all name-length
+  widths and creation-order/type/charset flags. Dense link storage
+  and soft/external/user-defined links are `Unsupported`.
+- Dataspace version 2 (simple only) and filter pipeline version 2
+  (built-in ids omit the name field), alongside the existing v1
+  readers.
+- Modern chunk indexes: layout v4/v5 Single Chunk (including the
+  filtered stored-size/mask form) and unpaged Fixed Array
+  (`FAHD`/`FADB`, both checksums verified, layout-v4 variable
+  chunk-size width and layout-v5 offset-sized size). Entries produce
+  the same `Chunk_Plan` as the v1 B-tree.
+- AUnit suite `Modern` (11 routines) for lookup3 vectors, OHDR
+  prefixes, creation order, checksums, compact/dense/soft links,
+  layout v5, Fixed Array v4/v5, and attribute v3 with a v2 scalar
+  dataspace. Total AUnit routines: 73.
+- E2E oracle (84 checks) and differential compat matrix (74 checks)
+  now include `libver='latest'` producers: contiguous, Single Chunk
+  and Fixed Array datasets, OCHK and creation-order groups, compact
+  attributes, dense-group/dense-attribute/soft-link refusals, and a
+  corrupted header checksum.
+
+### Fixed
+
+- `Jenkins_Lookup3` matched lookup3 for lengths not divisible by 12
+  but not for exact multiples: the reference keeps the final 12 bytes
+  for the tail switch before `Final`. A real 6,276-byte `OCHK`
+  checksum exposed it (vectors `0x5E4AA593`, `0x9C0ADD53`).
+- Attribute message version 3 has a 9-byte header (one charset byte),
+  not 12; the old offset made every real v3 attribute unreadable.
+- Attribute scalar dataspaces may be version 2 (type 0); values were
+  previously reported `Bad_Layout`.
+- `Dataset.Locate`/`Symbol.Parse_Header` accept message bodies up to
+  1 KiB, so ordinary v2 attribute messages no longer fail dataset or
+  group location; larger out-of-scope messages are `Unsupported`.
+- Dense attribute storage (`Attribute Info` with a defined fractal
+  heap) now reports `Unsupported` instead of listing no attributes.
+- Proof: flow 388 checks, Silver 2,669 checks, zero unproved, peak
+  HD5 toolchain RSS 2.2 GiB under the 6 GiB cap.
+
+### Out of scope (tracked in ROADMAP.md)
+
+- Dense/fractal-heap groups and attributes (v2 B-tree + fractal heap).
+- Implicit, extensible-array, and v2 B-tree chunk indexes; paged
+  Fixed Arrays.
+- Shared header messages, compact/virtual datasets, big-endian data,
+  partial-edge chunks, more than 64 chunks, and user-defined filters.
+
 ## [0.10.0] - 2026-12-09
 
 ### Added

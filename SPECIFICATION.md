@@ -1,4 +1,4 @@
-# SPECIFICATION — hd5_spot v0.10.0
+# SPECIFICATION — hd5_spot v0.11.0
 
 Authoritative behavioral contract. `DESIGN.md` explains why; this file says what.
 `ROADMAP.md` records what is planned. Change the behavior → update this file
@@ -6,37 +6,50 @@ and `CHANGELOG.md` in the same change.
 
 ## 1. Scope
 
-Multi-dataset nested-group writes with creation-time scalar
-attributes and single-leaf chunked datasets, unfiltered or
-shuffle/deflate filtered, plus filtered chunked reads. Root package
-`Hd5_Spot`, crate/GPR `hd5_spot`.
+Reads of version-1 and version-2 object headers, old-style
+(symbol-table) and new-style compact groups, and contiguous or chunked
+modern-format datasets, plus multi-dataset nested-group writes with
+creation-time scalar attributes and single-leaf chunked datasets,
+unfiltered or shuffle/deflate filtered. Root package `Hd5_Spot`,
+crate/GPR `hd5_spot`.
 
 - Superblock versions 0 (root via the symbol-table entry's header
   address), 2, 3 (root via the object-header address).
 - Version-1 object headers: 16-byte prefix, messages 8-byte aligned,
-  stored sizes include padding. Continuation blocks are followed
-  (bounded: 4 blocks, assembled image at most 4 KiB) and normalized
-  into one image before any walk, so modern writers that spill
-  messages into continuations read the same as compact headers.
-- Dataspace: rank 1..8, length-sized dimensions (all current sizes,
-  then all maxima); permutation indices are Unsupported.
+  stored sizes include padding. Version-2 object headers (`OHDR`,
+  one-byte flags, optional times/attribute-phase fields, packed
+  1/2/4/8-byte chunk sizes, optional 2-byte message creation order,
+  trailing Jenkins checksum) and their `OCHK` continuation blocks are
+  read and normalized into the same image; every chunk checksum is
+  verified.
+- Dataspace versions 1 and 2: rank 1..8, length-sized dimensions
+  (all current sizes, then all maxima). Version 2 scalars (rank 0)
+  and permutation indices are Unsupported.
 - Datatype: fixed-point/integer and floating-point, little-endian,
   1/2/4/8 bytes.
-- Data layout: contiguous (message versions 3/4) and chunked v3
-  (single leaf B-tree v1 node, chunk dims dividing the dataset
-  dims exactly, at most 64 chunks, resolved via the chunk map);
-  the writer emits that same subset, unfiltered or with shuffle,
-  deflate, or shuffle+deflate chunks (v0.10.0);
-  chunked filters are shuffle (ID 2) and deflate (ID 1) in
-  shuffle-then-deflate order (either alone or combined, mask zero,
+- Data layout: contiguous (message versions 3/4/5) and chunked v3
+  (single leaf B-tree v1 node) or v4/v5 (Single Chunk and unpaged
+  Fixed Array indexes), with chunk dims dividing the dataset dims
+  exactly and at most 64 chunks. The writer emits the v3 subset,
+  unfiltered or with shuffle, deflate, or shuffle+deflate chunks
+  (v0.10.0); chunked filters are shuffle (ID 2) and deflate (ID 1)
+  in shuffle-then-deflate order (either alone or combined, mask zero,
   logical chunk at most 1 MiB, stored chunk at most
-  `Max_Stored_Chunk`, decompressed via the C zlib shim);
-  partial-edge, over-cap, compact, virtual, and other-filtered
+  `Max_Stored_Chunk`, decompressed via the C zlib shim).
+  Partial-edge, over-cap, compact, virtual, implicit-index,
+  extensible-array, v2 B-tree, paged Fixed Array, and other-filtered
   datasets are Unsupported.
 - Old-style groups: symbol-table message (0x0011), version-1 group
   B-trees, SNOD nodes, local heaps, link-name extraction.
+- New-style groups: Link Info (0x0002) with undefined dense-storage
+  addresses, Group Info (0x000A), and compact hard-link messages
+  (0x0006). Dense link storage, soft/external/user-defined links, and
+  groups without Link Info are Unsupported.
 - Attributes: message 0x000C versions 1 (padded), 2, 3 (unpadded,
-  v3 adds a charset byte), scalar little-endian integer/float values.
+  9-byte header with one charset byte), scalar little-endian
+  integer/float values with version-1 or version-2 scalar dataspaces.
+  Attribute Info (0x0015) with a defined fractal-heap address is
+  Unsupported (dense storage), never silently empty.
   String, enum, compound, and variable-length datatypes, array
   dataspaces, and big-endian data are Unsupported; shared
   datatype/dataspace references are not resolved (listing skips such
@@ -72,13 +85,13 @@ shuffle/deflate filtered, plus filtered chunked reads. Root package
   1..255 bytes, values at most 64 bytes, one message at most 1 KiB,
   one object header at most 4 KiB. Creation-time only: there is no
   append/rewrite path and no continuation emission yet.
-- Out of scope in v0.10.0: partial-edge chunks, multi-leaf or deeper
-  chunk B-trees, more than 64 chunks, filter pipeline versions other
-  than 1, user-defined filters, attributes on existing files
-  (append or rewrite), dense/fractal-heap attribute storage, non-scalar
-  attributes (arrays),
+- Out of scope in v0.11.0: partial-edge chunks, multi-leaf or deeper
+  v1 chunk B-trees, more than 64 chunks, filter pipeline versions
+  other than 1/2, user-defined filters, attributes on existing files
+  (append or rewrite), dense/fractal-heap attribute and link storage,
+  non-scalar attributes (arrays),
   string/enum/compound/variable-length attribute data,
-  object header v2,
+  shared header messages, compact datasets, virtual datasets,
   big-endian data, partial-edge/over-cap-chunk/compact/virtual and
   other-filtered datasets, empty groups, over-cap group links and
   write metadata above 64 KiB, symbolic links (whole-group
@@ -86,8 +99,8 @@ shuffle/deflate filtered, plus filtered chunked reads. Root package
   levels or Max_Tree_Nodes nodes, groups above Max_Links entries,
   objects above Max_Attrs attributes, names above
   Max_Name_Len/Max_Attr_Name bytes, attribute messages above 1024
-  bytes, dataset messages above 120 bytes, headers above 4 KiB (all
-  Unsupported, never a misread).
+  bytes, non-attribute messages above 1024 bytes for dataset/group
+  location, headers above 4 KiB (all Unsupported, never a misread).
 
 ## 2. Types
 
@@ -107,7 +120,7 @@ shuffle/deflate filtered, plus filtered chunked reads. Root package
   path components of `Max_Comp_Len` = 255 bytes, `Max_Attrs` = 64
   attributes per object, `Max_Attr_Name` = 256, `Max_Attr_Data` = 64
   value bytes, `Max_Attr_Msg` = 1024 message bytes,
-  `Max_Chain_Blocks` = 4 continuation blocks per header,
+  `Max_Chain_Blocks` = 8 continuation blocks per header,
   `Max_Write_Chunks` = 64 chunks per chunked dataset,
   `Max_Write_Meta` = 65536 bytes of written metadata,
   `Max_Stored_Chunk` = `Max_Read_Chunk` + 4096 bytes (deflate
@@ -125,27 +138,40 @@ shuffle/deflate filtered, plus filtered chunked reads. Root package
 4. `Superblock.Parse` needs a head chunk of at least 512 bytes; the
    buffer contract is `Pos + 512 <= Buf'Last + 1`.
 5. Version-1 object headers have a 16-byte prefix; messages are 8-byte
-   aligned and the stored size includes padding. `Dataset.Locate` and
-   `Symbol.Parse_Header` take the sizes of offsets and lengths and a
-   chunk spanning the assembled header image; version-2 headers are
-   `Unsupported`.
+   aligned and the stored size includes padding. Version-2 headers
+   begin with `OHDR`, version 2, a flags byte, the optional four
+   32-bit times (flag bit 5) and two 16-bit attribute phase values
+   (bit 4), then a 1/2/4/8-byte chunk-0 size (flag bits 0-1). Flag
+   bit 2 adds a 2-byte creation order to every message header.
+   Messages are packed 4-byte headers (`type:1,size:2,flags:1`,
+   no padding); chunk 0 ends with a Jenkins lookup3 checksum.
+   `Dataset.Locate` and `Symbol.Parse_Header` take the sizes of
+   offsets and lengths and a chunk spanning the assembled image.
+   Per-message bodies above 1024 bytes are `Unsupported`.
+5a. Version-2 continuation blocks carry `OCHK`, then packed
+   messages, then a checksum; the continuation message's length
+   includes signature and checksum. Every chunk checksum is verified
+   (`Bad_Checksum` on mismatch), gaps shorter than a message prefix
+   end a chunk, and shared messages (flag bit 1) are `Unsupported`.
+   Version-1 and version-2 headers both normalize into one 8-byte
+   aligned image with a synthesized v1 prefix, so every walker sees
+   one uniform shape.
 6. Continuation blocks (message 0x0010) are followed and normalized
    into a single 8-byte aligned image before any walk: at most
    `Max_Chain_Blocks` blocks, image at most `Header_Chunk` bytes,
    deeper chains and over-cap images are `Unsupported`, short blocks
-   are `Io_Error`, and a version-2 header prefix is `Bad_Version`.
-   The image carries a synthesized v1 prefix (message count, area
-   size) so every walker sees one uniform shape.
-6. Only rank 1..8 dataspaces are accepted, with length-sized dimensions
-   (all current sizes, then all maxima when the flag is set).
-   Permutation indices are `Unsupported`. Messages above 120 bytes are
-   `Unsupported` (rank ceiling of the walker).
+   are `Io_Error`.
+6a. Only rank 1..8 dataspaces are accepted, with length-sized
+   dimensions (all current sizes, then all maxima when the flag is
+   set). Version-2 dataspaces must be simple (type 1); version 2
+   dropped permutation indices, so only version-1 bit 1 refuses.
+   Permutation indices, scalar and null dataspaces are `Unsupported`.
 7. Only fixed-point and floating-point datatypes, element size 1/2/4/8,
    little-endian, are accepted. Big-endian data is `Unsupported`.
-8. Contiguous layouts (message versions 3/4) resolve directly.
+8. Contiguous layouts (message versions 3/4/5) resolve directly.
    Chunked v3 layouts with chunk dims dividing the dataset dims
-   exactly (at most `Max_Chunks` = 64 chunks) resolve via the chunk
-   map (`Parse_Chunk_Node`: filter mask zero, aligned origins,
+   exactly (at most `Max_Chunks` = 64 chunks) resolve via the v1
+   chunk map (`Parse_Chunk_Node`: filter mask zero, aligned origins,
    defined non-overlapping children in sorted order, zero
    terminator; unfiltered chunks require stored size equal to the
    logical `Chunk_Bytes`, filtered chunks store a per-entry
@@ -153,16 +179,23 @@ shuffle/deflate filtered, plus filtered chunked reads. Root package
    capped at `Max_Read_Chunk`; deflate may store more bytes than the
    logical chunk while the mask stays zero, mirroring libhdf5; a
    single-chunk rank-1 node needs only 60 bytes, covered by the
-   64-byte probe; partial-edge, over-cap, compact, virtual, and
-   other-filtered datasets are `Unsupported`.
-8a. Filter pipeline message (0x000B, version 1) carries only shuffle
-   (ID 2) and deflate (ID 1) in shuffle-then-deflate order, flags
-   0/1, empty or standard names, deflate level 0..9, shuffle size
-   equal to the element size. `Parse_Filter_Pipeline` validates the
-   whole body; duplicates, bad order, unknown IDs, and non-zero
-   masks are `Unsupported`. Decompression (inflate then unshuffle)
-   and compression (shuffle then deflate) run in `Hd5_Spot.Filters`
-   via the C `zlib` shim outside SPARK.
+   64-byte probe). Chunked v4/v5 layouts accept index type 1
+   (Single Chunk, with the filtered stored-size/mask form) and type 3
+   (Fixed Array, `FAHD` header + `FADB` data block, unpaged, at most
+   64 entries, both checksums verified, every entry allocated and
+   non-overlapping, layout-v4 variable chunk-size width or layout-v5
+   offset-sized chunk size). Index types 2 (implicit), 4 (extensible
+   array), 5 (v2 B-tree), paged arrays, partial-edge, over-cap,
+   compact, virtual, and other-filtered datasets are `Unsupported`.
+8a. Filter pipeline messages 0x000B version 1 (named filters, padded)
+   and version 2 (built-ins omit the name, unpadded) carry only
+   shuffle (ID 2) and deflate (ID 1) in shuffle-then-deflate order,
+   flags 0/1, deflate level 0..9, shuffle size equal to the element
+   size. `Parse_Filter_Pipeline` validates the whole body;
+   duplicates, bad order, unknown IDs, and non-zero masks are
+   `Unsupported`. Decompression (inflate then unshuffle) and
+   compression (shuffle then deflate) run in `Hd5_Spot.Filters` via
+   the C `zlib` shim outside SPARK.
    `Data_Size` is the exact product `elems * elem_size`; wrap in the
    product is `Unsupported`, and an end past `Unsigned_64'Last` is
    `Bad_Offset`.
@@ -177,17 +210,24 @@ shuffle/deflate filtered, plus filtered chunked reads. Root package
 11. No unit loads a whole file. Metadata parses take caller chunks;
     element reads are caller-planned segments. A 500 TiB file uses the
     same code path as a 5 KiB file, bounded by caller chunk size.
-12. Group listing walks B-tree nodes (bounded by `Max_Tree_Nodes` and
-    `Max_Tree_Depth`), SNOD entries, and the local heap, resolving each
-    link name from the heap data segment. Symbolic-link entries make the
-    whole call `Unsupported`; over-cap groups, names, or depths are
-    `Unsupported`, never truncated silently. Missing path components are
-    `Not_Found`.
+12. Group listing walks old-style B-tree nodes (bounded by
+    `Max_Tree_Nodes` and `Max_Tree_Depth`), SNOD entries, and the
+    local heap, resolving each link name from the heap data segment.
+    New-style groups are listed from their compact link messages when
+    Link Info reports undefined dense-storage addresses; a defined
+    fractal heap or name index is dense storage and `Unsupported`.
+    Only hard links are resolved. Symbolic/soft/external links make
+    the whole call `Unsupported`; over-cap groups, names, or depths
+    are `Unsupported`, never truncated silently. Missing path
+    components are `Not_Found`.
 13. Attribute listing walks the assembled header image and collects
-    the names of structurally valid 0x000C messages (versions 1..3);
-    messages that fail structural parse are skipped. Attribute reads
-    match by exact name bytes and then validate fully: only scalar
-    (rank-0) little-endian integer/float data of 1/2/4/8 bytes is
+    the names of structurally valid 0x000C messages (versions 1..3;
+    version 3 has a 9-byte header with one charset byte); messages
+    that fail structural parse are skipped, but an Attribute Info
+    message pointing at dense storage makes the call `Unsupported`.
+    Attribute reads match by exact name bytes and then validate
+    fully: only scalar (rank-0) little-endian integer/float data of
+    1/2/4/8 bytes with a version-1 or version-2 scalar dataspace is
     returned; anything else present-but-unreadable is `Unsupported`,
     absent names are `Not_Found`. Values above `Max_Attr_Data` bytes
     and messages above `Max_Attr_Msg` bytes are `Unsupported`.
@@ -306,13 +346,16 @@ shuffle/deflate filtered, plus filtered chunked reads. Root package
 
 `alr build`, `scripts/prove.sh` (flow + Silver under a hard memory
 cap, logs in `proof/logs/`), AUnit suites via `alr test` (Superblock + Streaming +
-Symbol + Attributes + Writer + Chunked: 62 routines on synthetic structures
+Symbol + Attributes + Writer + Chunked + Modern: 73 routines on synthetic structures
 plus temp-file round trips), `gnatprove --mode=silver --level=2`
 with zero unproved checks, and the E2E oracle
 (`tests/e2e_oracle.sh`): dataset fixtures generated with `h5import`,
-attribute fixtures with `h5py` (`libver='earliest'`, v1 headers),
-written files (single and multi) generated by the library itself
-and verified with `h5dump`/`h5ls`/`h5py` plus a byte-identical
+attribute fixtures with `h5py` (`libver='earliest'` v1 headers and
+`libver='latest'` v2 headers, compact/OCHK groups, track-order and
+track-times headers, dataspace/filter v2, single-chunk and fixed-array
+indexes, compact and dense attributes, soft links, and a corrupted
+checksum), written files (single and multi) generated by the library
+itself and verified with `h5dump`/`h5ls`/`h5py` plus a byte-identical
 read-back through the reader, and the differential compat oracle
 (`tests/compat.sh`): Ada, C, and h5py producers crossed with our,
 h5dump, and h5py readers,

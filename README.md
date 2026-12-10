@@ -10,21 +10,24 @@ full HDF5 reader/writer in Ada with SPARK assurance. The starting point
 is SPARK Silver plus tests — not the end state.
 
 > **Early-build notice.** This repository is under active construction.
-> It reads a subset (superblock versions 0/2/3, contiguous little-endian
-> integer/float datasets, scalar little-endian integer/float attributes,
-> old-style groups) through a streaming API, writes nested
+> It reads a subset (superblock versions 0/2/3, version-1 and
+> version-2 object headers with checksums, contiguous little-endian
+> integer/float datasets, chunked datasets indexed by a v1 B-tree or
+> by the modern Single Chunk / unpaged Fixed Array indexes, scalar
+> little-endian integer/float attributes, old-style groups and
+> new-style compact links) through a streaming API, writes nested
 > multi-dataset files (8 groups / 8 datasets / 64 KiB metadata caps)
 > of contiguous or single-leaf chunked little-endian integer/float
 > datasets (64 chunks, 1 MiB per chunk), unfiltered or with shuffle,
 > deflate, or shuffle+deflate filters, with creation-time scalar
-> attributes (8 per object, 64 bytes each), and reads
-> chunked datasets (single leaf B-tree, exact division, 64-chunk cap)
-> with the same shuffle/deflate filters via the C zlib shim
+> attributes (8 per object, 64 bytes each), and reads chunked
+> datasets (single leaf B-tree, exact division, 64-chunk cap) with
+> the same shuffle/deflate filters via the C zlib shim
 > (1 MiB logical chunk, `compressBound` stored headroom).
-> Other filters, object header v2, compact datasets,
-> array/string attributes, dense attribute storage,
-> empty groups, and over-cap files are reported as `Unsupported`,
-> never misread.
+> Other filters, dense (fractal-heap) groups and attributes,
+> extensible-array/v2-B-tree chunk indexes, compact datasets,
+> shared messages, array/string attributes, empty groups, and
+> over-cap files are reported as `Unsupported`, never misread.
 > See `ROADMAP.md` for what works, what does not, and what is planned.
 
 ## Why this shape
@@ -48,7 +51,7 @@ is SPARK Silver plus tests — not the end state.
 ## Layout
 
 ```text
-src/        library (Hd5_Spot + Superblock/Dataset/Symbol/Attributes/Groups/Stream_File/Writer/C_API/Filters + c_shim)
+src/        library (Hd5_Spot + Superblock/Dataset/Object_Header/Links/Attributes/Fixed_Array/Groups/Stream_File/Writer/C_API/Filters + c_shim)
 include/    public C header (hd5_spot.h)
 tests/      AUnit suites + runner (tests.gpr),
             E2E oracle (e2e_oracle.sh), differential compat (compat.sh),

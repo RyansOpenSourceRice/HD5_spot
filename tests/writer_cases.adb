@@ -1120,7 +1120,7 @@ package body Writer_Cases is
       Assert (View.Chunk_Dims (1) = 2 and then View.Chunk_Dims (2) = 2,
         "chunk dims read back");
       Hd5_Spot.Groups.Resolve_Chunk_List
-        (H, View, Super.Size_Of_Offsets, Plan, Error);
+        (H, View, Super.Size_Of_Offsets, Super.Size_Of_Lengths, Plan, Error);
       Assert (Error = None, "chunk list ok, got " & Error'Image);
       Assert (Plan.Count = 4, "four chunk entries");
       Assert (Plan.Chunk_Bytes = 16, "16 bytes per chunk");
@@ -1337,7 +1337,7 @@ package body Writer_Cases is
          Assert (Error = None, "filter locate " & Path);
          Assert (View.Is_Filtered, "filtered view " & Path);
          Hd5_Spot.Groups.Resolve_Chunk_List
-           (H, View, Super.Size_Of_Offsets, Plan, Error);
+           (H, View, Super.Size_Of_Offsets, Super.Size_Of_Lengths, Plan, Error);
          Assert (Error = None, "filter chunk list " & Path);
          Assert (Plan.Count = 4, "four filtered chunks " & Path);
          for E in 1 .. Plan.Count loop

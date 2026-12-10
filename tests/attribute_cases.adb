@@ -48,7 +48,7 @@ package body Attribute_Cases is
       NS    : constant Natural := Name_Str'Length + 1;
       TS    : constant Natural := 12;
       SS    : constant Natural := 8 + (if Rank = 0 then 0 else 8);
-      Fixed : constant Natural := (if V3 then 12 else 8);
+      Fixed : constant Natural := (if V3 then 9 else 8);
       NF    : constant Natural :=
         (if Ver = 1 then ((NS + 7) / 8) * 8 else NS);
       TF    : constant Natural := (if Ver = 1 then 16 else TS);
@@ -71,7 +71,7 @@ package body Attribute_Cases is
       P := 33;
       if V3 then
          Hdr (33) := 1;
-         P := 37;
+         P := 34;
       end if;
       for I in 1 .. Name_Str'Length loop
          Hdr (Buffer_Index (P + I - 1)) :=
