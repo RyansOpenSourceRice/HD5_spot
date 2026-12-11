@@ -463,4 +463,69 @@ package body Hd5_Spot.V2_Btree is
       Error := None;
    end Huge_Record;
 
+
+   function Undefined_Offset (S_Off : Natural) return Unsigned_64 is
+     (case S_Off is
+        when 2 => 16#FFFF#,
+        when 4 => 16#FFFF_FFFF#,
+        when others => Unsigned_64'Last)
+   with Inline;
+
+   procedure Chunk_Record
+     (Buf      : Byte_Buffer;
+      Pos      : Buffer_Index;
+      Info     : Header;
+      Rank     : Natural;
+      S_Off    : Natural;
+      Filtered : Boolean;
+      Origin   : out Dataset.Dim_Array;
+      Raw      : out Dataset.Chunk_Raw;
+      Error    : out Error_Kind)
+   is
+      SW : Natural := 0;
+      SO : Natural;
+      A  : Unsigned_64;
+   begin
+      Origin := [others => 0];
+      Raw := (Addr => 0, Stored_Size => 0, Filter_Mask => 0,
+              Defined => False);
+      Error := Bad_Layout;
+      if Rank not in 1 .. Dataset.Max_Dims then
+         return;
+      end if;
+      if Info.Rec_Size < S_Off + Rank * 8 then
+         return;
+      end if;
+      --  On-disk record: address, then (filtered only) stored size and
+      --  filter mask, then Rank 8-byte scaled offsets.
+      A := Get_Offset_LE (Buf, Pos, S_Off);
+      if Filtered then
+         SW := Info.Rec_Size - S_Off - 4 - Rank * 8;
+         if SW not in 1 .. 8 then
+            return;
+         end if;
+         Raw.Stored_Size :=
+           Get_Var (Buf, Pos + Buffer_Index (S_Off), SW);
+         Raw.Filter_Mask :=
+           Get_U32_LE (Buf, Pos + Buffer_Index (S_Off + SW));
+         SO := S_Off + SW + 4;
+      else
+         if Info.Rec_Size /= S_Off + Rank * 8 then
+            return;
+         end if;
+         SO := S_Off;
+      end if;
+      for D in 1 .. Rank loop
+         Origin (D) := Get_U64_LE
+           (Buf, Buffer_Index (Pos + SO + (D - 1) * 8));
+      end loop;
+      if A = Undefined_Offset (S_Off) then
+         Error := None;
+         return;
+      end if;
+      Raw.Addr := A;
+      Raw.Defined := True;
+      Error := None;
+   end Chunk_Record;
+
 end Hd5_Spot.V2_Btree;

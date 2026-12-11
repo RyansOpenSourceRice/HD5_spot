@@ -4,7 +4,7 @@ Silver is the starting point, not the end state. Tests ship from day one.
 Each entry below moves the contract in `SPECIFICATION.md` and records the
 delta in `CHANGELOG.md` in the same change.
 
-## Works today (v0.12.0)
+## Works today (v0.13.0)
 
 - Superblock parse: versions 0/2/3, sizes of offsets/lengths 2/4/8.
   Superblock v2 write with Jenkins checksum.
@@ -18,7 +18,10 @@ delta in `CHANGELOG.md` in the same change.
   Chunk and unpaged Fixed Array). Shuffle/deflate chunk filters via
   the C `zlib` shim (pipeline v1 and v2, mask zero, 1 MiB logical
   chunk cap), dataset locate with a validated chunk map plus stored
-  sizes.
+  sizes. Chunked reads stream through `Hd5_Spot.Chunks` with no
+  chunk-count cap, any v1 B-tree depth, partial-edge chunks, sparse
+  holes with fill values, and unfiltered chunks above 1 MiB copied in
+  bounded segments.
 - Group traversal: old-style symbol-table/B-tree v1/SNOD/local heap;
   new-style compact Link Info + Group Info + hard Link messages
   (OCHK-aware); and dense storage through the fractal heap + v2
@@ -60,14 +63,17 @@ delta in `CHANGELOG.md` in the same change.
   `hd5_last_error`, `hd5_list_names`, `hd5_list_attrs`,
   `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`,
   `hd5_write_multi_file` (+ `include/hd5_spot.h`).
-- AUnit suites (81 routines) via `alr test`; E2E oracle
-  (`tests/e2e_oracle.sh`, 97 checks) green against `h5import` +
+- AUnit suites (88 routines) via `alr test`; E2E oracle
+  (`tests/e2e_oracle.sh`, 110 checks) green against `h5import` +
   `h5py` fixtures, our own written files, chunked/filtered fixtures,
   and `libver='latest'` fixtures (v2 headers, compact/OCHK groups,
   track-order/times, dataspace/filter v2, Single Chunk and Fixed
   Array, compact/dense groups up to 30,000 links with nested indirect
   heaps, 1,001 dense attributes, a huge attribute, corrupted heap/
-  B-tree checksums).
+  B-tree checksums, and chunk indexes: default multi-level v1 trees,
+  paged Fixed Arrays, Extensible Arrays with secondary/paged blocks,
+  v2 B-tree chunk indexes, partial edges, sparse fill values,
+  >1 MiB unfiltered chunks, and corrupted FA/EA/BT2 headers).
 - Differential compat oracle (`tests/compat.sh`, 79 checks, CI
   `compat` job) green: Ada/C/h5py producers (including latest-format
   and dense storage) crossed with our/h5dump/h5py readers, plus the
@@ -77,9 +83,10 @@ delta in `CHANGELOG.md` in the same change.
 ## Does NOT work yet
 
 Compact datasets, dense (fractal-heap) **writes**, filtered fractal
-heaps, extensible-array/v2-B-tree chunk indexes, big-endian data,
-variable-length/compound/enum datatypes, attributes on existing
-files, and symbolic links. Reads of unsupported structures return
+heaps, shared header messages, old-style group streaming above 256
+links, writer multi-leaf/partial-edge/streaming chunked writes,
+big-endian data, variable-length/compound/enum datatypes, attributes
+on existing files, and symbolic links. Reads of unsupported structures return
 `Unsupported`, never a misread; the writer refuses them before
 emitting a byte.
 
@@ -107,7 +114,7 @@ emitting a byte.
 - **Shared datatype/dataspace references** inside attribute
   messages.
 
-### Read coverage still to come (v0.13.0+)
+### Read coverage still to come (v0.14.0+)
 
 Each of these is one milestone, promoted from `Unsupported` only
 with its own oracle fixtures:
@@ -116,11 +123,6 @@ with its own oracle fixtures:
   emission plus version-2 B-tree insertion (v1 gap).
 - **Old-style group streaming**: `List_Group` still caps symbol-table
   groups at 256 links; dense groups are already uncapped.
-- **Modern chunk indexes beyond Single/Fixed Array**: implicit
-  index, extensible arrays (one unlimited dimension), v2 B-trees
-  (multiple unlimited dimensions), and paged Fixed Array data
-  blocks. Fixtures: h5py `maxshape=(None,)` and multi-unlimited
-  datasets.
 - **Compact datasets**: layout v3 class 0, inline size + data at
   `body+4`, and a `Dataset_View` inline cursor. Fixtures: h5py
   low-level `dcpl.set_layout(h5py.h5d.COMPACT)`.
@@ -128,7 +130,7 @@ with its own oracle fixtures:
   references, currently `Unsupported`. Fixtures: h5py committed
   types and shared attribute descriptions.
 
-## Phases (v0.12.0 complete)
+## Phases (v0.13.0 complete)
 
 - v0.5.0: write path (v2 superblock + one contiguous dataset per
   file), layout planner, three structural lessons (K-sized nodes,
@@ -163,8 +165,13 @@ with its own oracle fixtures:
   B-tree (types 1/5/8, derived pointer widths, arbitrary depth up to
   64), streaming cursors, hash-directed lookup, uncapped C listing.
   Dense writes and filtered heaps stay out of scope.
-- v0.13.0: remaining chunk indexes (implicit/extensible/v2 B-tree/
-  paged), compact datasets, and shared messages.
+- v0.13.0: large chunked reads — streaming chunk cursor with no count
+  cap, v1 B-tree any depth, Implicit, paged/unpaged Fixed Array,
+  Extensible Array (secondary/paged blocks), v2 B-tree types 10/11,
+  partial edges, sparse fill values, >1 MiB unfiltered streaming.
+- v0.14.0: compact datasets, shared messages, old-style group
+  streaming above 256 links, and writer multi-leaf/partial-edge/
+  streaming chunked writes.
 - v1.0.0: stabilized C ABI, proof level above Silver on the parsing core,
   500 TiB streaming soak tests.
 

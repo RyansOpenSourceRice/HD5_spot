@@ -1,4 +1,4 @@
-# SPECIFICATION — hd5_spot v0.12.0
+# SPECIFICATION — hd5_spot v0.13.0
 
 Authoritative behavioral contract. `DESIGN.md` explains why; this file says what.
 `ROADMAP.md` records what is planned. Change the behavior → update this file
@@ -85,19 +85,19 @@ crate/GPR `hd5_spot`.
   1..255 bytes, values at most 64 bytes, one message at most 1 KiB,
   one object header at most 4 KiB. Creation-time only: there is no
   append/rewrite path and no continuation emission yet.
-- Out of scope in v0.12.0: partial-edge chunks, multi-leaf or deeper
-  v1 chunk B-trees, more than 64 chunks, filter pipeline versions
-  other than 1/2, user-defined filters, attributes on existing files
-  (append or rewrite), dense/fractal-heap attribute and link storage,
+- Out of scope in v0.13.0: filter pipeline versions other than 1/2,
+  user-defined filters, attributes on existing files (append or
+  rewrite), dense/fractal-heap writes, filtered fractal heaps,
   non-scalar attributes (arrays),
   string/enum/compound/variable-length attribute data,
   shared header messages, compact datasets, virtual datasets,
-  big-endian data, partial-edge/over-cap-chunk/compact/virtual and
-  other-filtered datasets, empty groups, over-cap group links and
-  write metadata above 64 KiB, symbolic links (whole-group
-  Unsupported on encounter), B-tree descent beyond Max_Tree_Depth
-  levels or Max_Tree_Nodes nodes, groups above Max_Links entries,
-  objects above Max_Attrs attributes, names above
+  big-endian data, compact/virtual and other-filtered datasets,
+  empty groups, writer group-link and metadata caps (8 groups,
+  8 datasets, 8 links/group, 64 KiB metadata), symbolic links
+  (whole-group Unsupported on encounter), old-style group descent
+  beyond Max_Tree_Depth levels or Max_Tree_Nodes nodes, old-style
+  groups above Max_Links entries, objects above Max_Attrs
+  attributes, names above
   Max_Name_Len/Max_Attr_Name bytes, attribute messages above 1024
   bytes, non-attribute messages above 1024 bytes for dataset/group
   location, headers above 4 KiB (all Unsupported, never a misread).
@@ -169,24 +169,53 @@ crate/GPR `hd5_spot`.
 7. Only fixed-point and floating-point datatypes, element size 1/2/4/8,
    little-endian, are accepted. Big-endian data is `Unsupported`.
 8. Contiguous layouts (message versions 3/4/5) resolve directly.
-   Chunked v3 layouts with chunk dims dividing the dataset dims
-   exactly (at most `Max_Chunks` = 64 chunks) resolve via the v1
-   chunk map (`Parse_Chunk_Node`: filter mask zero, aligned origins,
-   defined non-overlapping children in sorted order, zero
-   terminator; unfiltered chunks require stored size equal to the
-   logical `Chunk_Bytes`, filtered chunks store a per-entry
-   `Stored_Size` in `1 .. Max_Stored_Chunk` with logical `Chunk_Bytes`
-   capped at `Max_Read_Chunk`; deflate may store more bytes than the
-   logical chunk while the mask stays zero, mirroring libhdf5; a
-   single-chunk rank-1 node needs only 60 bytes, covered by the
-   64-byte probe). Chunked v4/v5 layouts accept index type 1
-   (Single Chunk, with the filtered stored-size/mask form) and type 3
-   (Fixed Array, `FAHD` header + `FADB` data block, unpaged, at most
-   64 entries, both checksums verified, every entry allocated and
-   non-overlapping, layout-v4 variable chunk-size width or layout-v5
-   offset-sized chunk size). Index types 2 (implicit), 4 (extensible
-   array), 5 (v2 B-tree), paged arrays, partial-edge, over-cap,
-   compact, virtual, and other-filtered datasets are `Unsupported`.
+   Chunked layouts resolve through the streaming chunk cursor
+   (`Hd5_Spot.Chunks`) and carry no chunk-count cap:
+   - Version-3 layouts use the v1 B-tree (type 1). Every level is
+     followed; the key is `size(4) mask(4) offsets((rank+1)*8)` with
+     the first `rank` offsets the element origin. Key size is
+     `8+(rank+1)*8`, entry size `key+sizeof(offset)`; nodes are read
+     header-first then exactly for `used` entries plus the terminator
+     key. Depth is bounded at 64. Unfiltered chunk keys store the
+     logical `Chunk_Bytes`; filtered keys store the compressed size in
+     `1 .. Max_Stored_Chunk`, both with mask zero.
+   - Version-4/5 layouts accept index type 0 (v1 B-tree), 1 (Single
+     Chunk, filtered stored-size/mask form), 2 (implicit: contiguous
+     full chunks from the layout address, no filter, exact division),
+     3 (Fixed Array), 4 (Extensible Array) and 5 (v2 B-tree). Index
+     types not listed are `Unsupported`.
+   - A Fixed Array is `FAHD` plus `FADB`, unpaged or paged. A paged
+     data block has a page-init bitmap (MSB-first) and pages of
+     2^page_bits entries, each page with its own checksum; every
+     header/prefix/page checksum is verified. Filtered entries carry
+     the address, a stored size whose width is derived from the entry
+     size, and a filter mask (zero only).
+   - An Extensible Array is `EAHD` + `EAIB` + optional `EASB` +
+     `EADB`. The doubling-table geometry is derived from the header
+     (maximum elements bits, index-block elements, minimum data-block
+     elements, minimum super-block pointers, maximum data-block page
+     bits); data blocks may be paged and their page-init bits are
+     numbered continuously as `dblk * npages + page`, MSB-first. The
+     index-block and super-block addresses and every checksum are
+     validated.
+   - A v2 B-tree chunk index uses file types 10 (unfiltered) and 11
+     (filtered); records are `address`, optional stored size and mask,
+     then `rank` 8-byte scaled offsets. Depth is bounded at 64.
+     `Hd5_Spot.V2_Btree` supplies the node/checksum parsing.
+   - Chunk dimensions are 1 .. their dataspace dimension and need not
+     divide it; the last chunk in a dimension is partial. The grid is
+     product(ceil(dim/chunk)); the chunk key/origin is aligned to that
+     grid. A stored chunk always has the full chunk byte size, and the
+     reader copies only the valid edge bytes.
+   - `Max_Chunk_Node_Bytes` and `Max_Chunk_Page_Bytes` are 65,536-byte
+     resource bounds for one node/page, not count caps. Metadata
+     blocks larger than their documented buffer bounds are
+     `Unsupported`.
+   - Compact, virtual, other-filtered, and over-bound layouts are
+     `Unsupported`.
+   - The cursor yields defined chunks in row-major index order;
+     unwritten entries are holes and are filled with the dataset fill
+     value (rule 8b). `Find_Chunk` resolves one linear chunk index.
 8a. Filter pipeline messages 0x000B version 1 (named filters, padded)
    and version 2 (built-ins omit the name, unpadded) carry only
    shuffle (ID 2) and deflate (ID 1) in shuffle-then-deflate order,
@@ -199,6 +228,22 @@ crate/GPR `hd5_spot`.
    `Data_Size` is the exact product `elems * elem_size`; wrap in the
    product is `Unsupported`, and an end past `Unsigned_64'Last` is
    `Bad_Offset`.
+8b. Fill values: the fill-value message 0x0005 version 2
+   (allocation time, fill time, defined byte, INT32 size, value) and
+   version 3 (flags, UINT32 size, value) are parsed. A missing or
+   default message means zero bytes; the value must be exactly the
+   element size (1/2/4/8) and is repeated for each hole. Version-1
+   and undefined/ambiguous forms are `Unknown`: a dataset without
+   holes still reads, but a hole in such a dataset is `Unsupported`,
+   never a fabricated value.
+8c. Chunked reads are streaming-only. `Chunks.Next_Chunk` /
+   `Find_Chunk` and `Dataset_Stream.Read` keep one index node/page
+   and, for filtered data, one logical chunk in memory; no
+   dataset-sized map is allocated. Unfiltered chunks of any size are
+   copied in segments of at most `Max_Read_Chunk`; filtered chunks
+   are bounded by `Max_Read_Chunk` (logical) and `Max_Stored_Chunk`
+   (stored). `Groups.Resolve_Chunk_List` and `Dataset.Chunk_Plan` were
+   removed in v0.13.0; the cursor is the unbounded read path.
 9. `Next_Segment` splits `[Offset, Offset + Size)` into caller-sized
    pieces (`Want` in `1 .. Max_Read_Chunk`); an exhausted plan yields
    `Truncated`, never an empty read.
@@ -344,9 +389,14 @@ crate/GPR `hd5_spot`.
     the first `hd5_*` call and `adafinal` after the last (standard GNAT
     practice; see `tests/e2e_c_smoke.c`).
 17. All `src/` parsing units are `SPARK_Mode => On`. `Stream_File`,
-    `Groups`, and `C_API` are `SPARK_Mode => Off` (C pointers, OS I/O,
-    traversal orchestration); the boundary and its audit rule are
-    documented in `DESIGN.md`.
+    `Groups`, `Dense`, `Chunks`, `Dataset_Stream`, `Filters`, and
+    `C_API` are `SPARK_Mode => Off` (C pointers, OS I/O, traversal
+    orchestration, zlib binding); the boundary and its audit rule are
+    documented in `DESIGN.md`. In v0.13.0 the chunk-index byte
+    decoders (`V1_Chunk_Tree`, `Fixed_Array`,
+    `Extensible_Array`, `V2_Btree`) stay On; Extensible Array
+    doubling-table geometry and page placement are arithmetic
+    orchestration in the Off cursor, not byte parsing.
 18a. Dense storage (v0.12.0) is read-only and follows the HDF5 File
     Format Specification III.A.2 and III.G literally. Version-2
     B-tree headers (BTHD), leaves (BTLF), and internal nodes (BTIN)
@@ -387,6 +437,17 @@ crate/GPR `hd5_spot`.
     signatures and error codes; `hd5_list_names`/`hd5_list_attrs`
     keep `HD5_NO_SPACE` but now report the full total for dense
     groups and attribute sets.
+20. Public API changes in v0.13.0: added `Chunks.Open_Chunks`,
+    `Next_Chunk`, `Find_Chunk`, and `Total`; `Dataset_Stream.Read`;
+    `Dataset.Chunk_Entry` (origin, logical bytes, address, stored
+    size, filter mask, defined), `Chunk_Raw`, `Fill_Info`,
+    `Grid_Count`, `Chunk_Logical_Bytes`, `Linear_Index`; new
+    `Chunk_Index_Kind` values for implicit, extensible-array, and v2
+    B-tree indexes; and the pure `V1_Chunk_Tree` and
+    `Extensible_Array` units. Removed `Groups.Resolve_Chunk_List`,
+    `Groups.Resolve_Single_Chunk`, `Dataset.Chunk_Plan`,
+    `Dataset.Chunk_Array`, `Dataset.Parse_Chunk_Node`, and
+    `Dataset.Parse_Single_Chunk_Node`. The C ABI is unchanged.
 
 18. Silver (absence of run-time errors) is the starting point, proven
     with `gnatprove --mode=silver --level=2 --checks-as-errors=on`.
@@ -407,7 +468,7 @@ crate/GPR `hd5_spot`.
 
 `alr build`, `scripts/prove.sh` (flow + Silver under a hard memory
 cap, logs in `proof/logs/`), AUnit suites via `alr test` (Superblock + Streaming +
-Symbol + Attributes + Writer + Chunked + Modern + Dense: 81 routines on synthetic structures
+Symbol + Attributes + Writer + Chunked + Modern + Dense + Chunk_Index: 88 routines on synthetic structures
 plus temp-file round trips), `gnatprove --mode=silver --level=2`
 with zero unproved checks, and the E2E oracle
 (`tests/e2e_oracle.sh`): dataset fixtures generated with `h5import`,
@@ -417,13 +478,17 @@ track-times headers, dataspace/filter v2, single-chunk and fixed-array
 indexes, compact and dense attributes, dense groups up to 30,000
 links (nested indirect heaps and depth-3 name indexes), 1,001 dense
 attributes, a 100 KB huge attribute, soft links, and corrupted
-checksums), written files (single and multi) generated by the library
+checksums), chunk-index fixtures for default multi-level v1 B-trees,
+paged Fixed Arrays, Extensible Arrays with secondary/paged blocks,
+v2 B-tree chunk indexes, partial edges, sparse fill values, and
+unfiltered chunks above 1 MiB, written files (single and multi) generated by the library
 itself and verified with `h5dump`/`h5ls`/`h5py` plus a byte-identical
 read-back through the reader, and the differential compat oracle
 (`tests/compat.sh`): Ada, C, and h5py producers crossed with our,
 h5dump, and h5py readers,
 group listings, dataset bytes, and attribute values diffed against
-`h5ls`/`h5dump`, negatives (big-endian, unknown-filter/partial-edge, string/array
+`h5ls`/`h5dump`, negatives (big-endian, unknown-filter, string/array
 attributes, missing names, malformed write requests) refused, plus C
 smoke tests built with `gprbuild` (binder elaboration) against the
-public header.
+public header. The chunk-index oracle compares every new index kind
+byte-for-byte with `h5py` and refuses corrupted index headers.

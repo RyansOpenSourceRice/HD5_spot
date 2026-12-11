@@ -6,6 +6,7 @@ with AUnit.Assertions; use AUnit.Assertions;
 with Interfaces; use Interfaces;
 with Hd5_Spot; use Hd5_Spot;
 with Hd5_Spot.Dataset; use Hd5_Spot.Dataset;
+with Hd5_Spot.V1_Chunk_Tree;
 with Hd5_Spot.Filters;
 
 package body Chunked_Cases is
@@ -148,7 +149,7 @@ package body Chunked_Cases is
       Assert (View.Dims (1) = 4 and then View.Dims (2) = 6, "dims 4x6");
       Assert (View.Data_Size = 96, "96 bytes");
       Assert (View.Data_Offset = 0, "unresolved until B-tree");
-      Assert (View.Chunk_Btree = 5000, "btree 5000");
+      Assert (View.Index_Addr = 5000, "btree 5000");
       Assert (View.Chunk_Dims (1) = 4
         and then View.Chunk_Dims (2) = 6, "chunks 4x6");
    end Test_Chunked_Layout;
@@ -156,14 +157,22 @@ package body Chunked_Cases is
    procedure Test_Single_Chunk_Node (T : in out Case_T) is
       pragma Unreferenced (T);
       Node : Byte_Buffer (1 .. 512);
-      Addr : File_Offset;
+      Hdr  : Hd5_Spot.V1_Chunk_Tree.Header;
+      Raw  : Chunk_Raw;
+      O    : Dim_Array;
+      Last : Unsigned_64;
       Error : Error_Kind;
    begin
       Make_Single_Node (Node);
-      Parse_Single_Chunk_Node
-        (Node, Node'First, 8, 2, 96, Addr, Error);
+      Hd5_Spot.V1_Chunk_Tree.Parse_Header
+        (Node, Node'First, 8, Hdr, Error);
+      Assert (Error = None, "node header parses, got " & Error'Image);
+      Assert (Hdr.Level = 0 and then Hdr.Used = 1, "one leaf entry");
+      Hd5_Spot.V1_Chunk_Tree.Decode_Entry
+        (Node, Node'First, 8, 2, 0, Hdr, Raw, O, Last, Error);
       Assert (Error = None, "node parses, got " & Error'Image);
-      Assert (Addr = 4016, "chunk at 4016");
+      Assert (Raw.Addr = 4016, "chunk at 4016");
+      Assert (Raw.Stored_Size = 96, "stored 96");
    end Test_Single_Chunk_Node;
 
    procedure Test_Multi_Chunk_Layout (T : in out Case_T) is
@@ -182,7 +191,7 @@ package body Chunked_Cases is
       Assert (Error = None, "multi layout parses, got " & Error'Image);
       Assert (View.Is_Chunked, "is chunked");
       Assert (View.Data_Size = 256, "256 bytes");
-      Assert (View.Chunk_Btree = 5000, "btree kept");
+      Assert (View.Index_Addr = 5000, "btree kept");
    end Test_Multi_Chunk_Layout;
 
    procedure Test_Multi_Chunk_Node (T : in out Case_T) is
@@ -190,7 +199,10 @@ package body Chunked_Cases is
       Hdr  : Byte_Buffer (1 .. 128);
       Node : Byte_Buffer (1 .. 8_192);
       View : Dataset_View;
-      Plan : Chunk_Plan;
+      VH   : Hd5_Spot.V1_Chunk_Tree.Header;
+      Raw  : Chunk_Raw;
+      O    : Dim_Array;
+      Last : Unsigned_64;
       Error : Error_Kind;
    begin
       Make_Chunked_Header (Hdr);
@@ -200,34 +212,45 @@ package body Chunked_Cases is
       Put_LE32 (Hdr, 88, 4);
       Locate (Hdr, Hdr'First, 8, 8, View, Error);
       Assert (Error = None, "locate for node test");
+      Assert (View.Chunk_Bytes = 64, "64 bytes per chunk");
+      Assert (View.Chunk_Count = 4, "4 chunks");
       Make_Multi_Node (Node);
-      Parse_Chunk_Node (Node, Node'First, 8, View, Plan, Error);
-      Assert (Error = None, "node parses, got " & Error'Image);
-      Assert (Plan.Count = 4, "4 chunks");
-      Assert (Plan.Chunk_Bytes = 64, "64 bytes per chunk");
-      Assert (Plan.Entries (1).Addr = 4016, "chunk 0 at 4016");
-      Assert (Plan.Entries (2).Addr = 4080, "chunk 1 at 4080");
-      Assert (Plan.Entries (3).Addr = 4144, "chunk 2 at 4144");
-      Assert (Plan.Entries (4).Addr = 4208, "chunk 3 at 4208");
-      Assert (Plan.Entries (2).Origin (2) = 4, "origin (0,4)");
-      Assert (Plan.Entries (3).Origin (1) = 4, "origin (4,0)");
+      Hd5_Spot.V1_Chunk_Tree.Parse_Header
+        (Node, Node'First, 8, VH, Error);
+      Assert (Error = None, "node header parses");
+      Assert (VH.Used = 4, "4 entries");
+      Hd5_Spot.V1_Chunk_Tree.Decode_Entry
+        (Node, Node'First, 8, 2, 0, VH, Raw, O, Last, Error);
+      Assert (Error = None, "entry 0");
+      Assert (Raw.Addr = 4016, "chunk 0 at 4016");
+      Hd5_Spot.V1_Chunk_Tree.Decode_Entry
+        (Node, Node'First, 8, 2, 1, VH, Raw, O, Last, Error);
+      Assert (Raw.Addr = 4080 and then O (2) = 4, "chunk 1 at 4080");
+      Hd5_Spot.V1_Chunk_Tree.Decode_Entry
+        (Node, Node'First, 8, 2, 2, VH, Raw, O, Last, Error);
+      Assert (Raw.Addr = 4144 and then O (1) = 4, "chunk 2 at 4144");
+      Hd5_Spot.V1_Chunk_Tree.Decode_Entry
+        (Node, Node'First, 8, 2, 3, VH, Raw, O, Last, Error);
+      Assert (Raw.Addr = 4208, "chunk 3 at 4208");
    end Test_Multi_Chunk_Node;
 
-   procedure Test_Partial_Edge_Refused (T : in out Case_T) is
+   procedure Test_Partial_Edge_Accepted (T : in out Case_T) is
       pragma Unreferenced (T);
       Hdr : Byte_Buffer (1 .. 128);
       View : Dataset_View;
       Error : Error_Kind;
    begin
-      --  10x10 with 4x4 chunks leaves a partial edge: Unsupported.
+      --  10x10 with 4x4 chunks leaves a partial edge: accepted, with
+      --  a 3x3 chunk grid.
       Make_Chunked_Header (Hdr);
       Put_LE64 (Hdr, 33, 10);
       Put_LE64 (Hdr, 41, 10);
       Put_LE32 (Hdr, 84, 4);
       Put_LE32 (Hdr, 88, 4);
       Locate (Hdr, Hdr'First, 8, 8, View, Error);
-      Assert (Error = Unsupported, "partial edge refused");
-   end Test_Partial_Edge_Refused;
+      Assert (Error = None, "partial edge accepted, got " & Error'Image);
+      Assert (View.Chunk_Count = 9, "3x3 chunk grid");
+   end Test_Partial_Edge_Accepted;
 
    --  Append one deflate filter (level 6) at offset 97, bump count to 4.
    procedure Add_Deflate (Hdr : in out Byte_Buffer) is
@@ -366,7 +389,10 @@ package body Chunked_Cases is
       Hdr  : Byte_Buffer (1 .. 256);
       Node : Byte_Buffer (1 .. 8_192);
       View : Dataset_View;
-      Plan : Chunk_Plan;
+      VH   : Hd5_Spot.V1_Chunk_Tree.Header;
+      Raw  : Chunk_Raw;
+      O    : Dim_Array;
+      Last : Unsigned_64;
       Error : Error_Kind;
    begin
       --  8x8 with 4x4 chunks, deflate: stored sizes 40/42/43/43.
@@ -384,12 +410,15 @@ package body Chunked_Cases is
       Put_LE32 (Node, 65, 42);
       Put_LE32 (Node, 105, 43);
       Put_LE32 (Node, 145, 43);
-      Parse_Chunk_Node (Node, Node'First, 8, View, Plan, Error);
-      Assert (Error = None, "filtered node parses, got " & Error'Image);
-      Assert (Plan.Count = 4, "4 chunks");
-      Assert (Plan.Chunk_Bytes = 64, "logical 64");
-      Assert (Plan.Entries (1).Stored_Size = 40, "stored 40");
-      Assert (Plan.Entries (2).Stored_Size = 42, "stored 42");
+      Hd5_Spot.V1_Chunk_Tree.Parse_Header
+        (Node, Node'First, 8, VH, Error);
+      Assert (Error = None, "filtered node header");
+      Hd5_Spot.V1_Chunk_Tree.Decode_Entry
+        (Node, Node'First, 8, 2, 0, VH, Raw, O, Last, Error);
+      Assert (Raw.Stored_Size = 40, "stored 40");
+      Hd5_Spot.V1_Chunk_Tree.Decode_Entry
+        (Node, Node'First, 8, 2, 1, VH, Raw, O, Last, Error);
+      Assert (Raw.Stored_Size = 42, "stored 42");
    end Test_Filtered_Node;
 
    procedure Test_Unshuffle (T : in out Case_T) is
@@ -436,7 +465,7 @@ package body Chunked_Cases is
       Runner.Create (Chunk_MNode_Case, "multi-chunk node",
         Test_Multi_Chunk_Node'Access);
       Runner.Create (Chunk_Part_Case, "partial edge refused",
-        Test_Partial_Edge_Refused'Access);
+        Test_Partial_Edge_Accepted'Access);
       Runner.Create (Chunk_Filt_Case, "filtered refused",
         Test_Filtered_Refused'Access);
       Runner.Create (Chunk_Defl_Case, "deflate pipeline",

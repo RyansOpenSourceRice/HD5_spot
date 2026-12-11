@@ -12,8 +12,10 @@ is SPARK Silver plus tests — not the end state.
 > **Early-build notice.** This repository is under active construction.
 > It reads a subset (superblock versions 0/2/3, version-1 and
 > version-2 object headers with checksums, contiguous little-endian
-> integer/float datasets, chunked datasets indexed by a v1 B-tree or
-> by the modern Single Chunk / unpaged Fixed Array indexes, scalar
+> integer/float datasets, chunked datasets indexed by a v1 B-tree
+> (any depth), Single Chunk, Implicit, Fixed Array (paged or
+> unpaged), Extensible Array, or v2 B-tree, with partial-edge and
+> sparse/fill chunks, scalar
 > little-endian integer/float attributes, old-style groups,
 > new-style compact links, and dense (fractal-heap + v2 B-tree)
 > groups/attributes) through a streaming API, writes nested
@@ -22,16 +24,16 @@ is SPARK Silver plus tests — not the end state.
 > datasets (64 chunks, 1 MiB per chunk), unfiltered or with shuffle,
 > deflate, or shuffle+deflate filters, with creation-time scalar
 > attributes (8 per object, 64 bytes each), and reads chunked
-> datasets (single leaf B-tree, exact division, 64-chunk cap) with
-> the same shuffle/deflate filters via the C zlib shim
-> (1 MiB logical chunk, `compressBound` stored headroom).
-> Dense writes, filtered fractal heaps, other filters,
-> extensible-array/v2-B-tree chunk indexes, compact datasets,
-> shared messages, array/string attributes, empty groups, and
-> writer over-cap files are reported as `Unsupported`, never
-> misread. Dense group and attribute reads are streamed without a
-> count cap; the C listing calls report the exact total even when
-> the caller buffer is short.
+> datasets (any chunk index kind, any chunk count, partial edges,
+> fill values, unfiltered chunks above 1 MiB) with the same
+> shuffle/deflate filters via the C zlib shim (1 MiB logical
+> chunk, `compressBound` stored headroom).
+> Dense writes, filtered fractal heaps, other filters, compact
+> datasets, shared messages, array/string attributes, empty groups,
+> and writer over-cap files are reported as `Unsupported`, never
+> misread. Dense group/attribute reads and chunked dataset reads are
+> streamed without a count cap; the C listing calls report the exact
+> total even when the caller buffer is short.
 > See `ROADMAP.md` for what works, what does not, and what is planned.
 
 ## Why this shape

@@ -8,6 +8,7 @@ with Hd5_Spot; use Hd5_Spot;
 with Hd5_Spot.Attributes;
 with Hd5_Spot.Dataset; use Hd5_Spot.Dataset;
 with Hd5_Spot.Fixed_Array;
+with Hd5_Spot.Object_Header;
 with Hd5_Spot.Links;
 with Hd5_Spot.Object_Header;
 
@@ -287,6 +288,8 @@ package body V2_Cases is
       View :=
         (Rank        => 1,
          Dims        => [1 => 8, others => 0],
+         Max_Dims_Arr => [1 => 8, others => 0],
+         Unlimited   => [others => False],
          Total_Elems => 8,
          Datatype    =>
            (Class_Code => Class_Fixed_Point, Elem_Size => 4,
@@ -294,7 +297,6 @@ package body V2_Cases is
          Data_Offset => 0,
          Data_Size   => 32,
          Is_Chunked  => True,
-         Chunk_Btree => 0,
          Chunk_Dims  => [1 => 2, others => 0],
          Is_Filtered => Filtered,
          Has_Shuffle => False,
@@ -305,7 +307,8 @@ package body V2_Cases is
          Chunk_Count => 4,
          Chunk_Bytes => 8,
          Single_Stored => 0,
-         Layout_Version => 5);
+         Layout_Version => 5,
+         Fill        => Default_Fill);
    end Make_Fixed_Array_View;
 
    procedure Test_Fixed_Array_V5 (T : in out Case_T) is
@@ -313,8 +316,7 @@ package body V2_Cases is
       H : Byte_Buffer (1 .. 64) := [others => 0];
       B : Byte_Buffer (1 .. 128) := [others => 0];
       Info : Hd5_Spot.Fixed_Array.Header_Info;
-      View : Dataset_View;
-      Plan : Chunk_Plan;
+      Raw  : Chunk_Raw;
       Error : Error_Kind;
    begin
       H (1 .. 4) := [Character'Pos ('F'), Character'Pos ('A'),
@@ -337,16 +339,16 @@ package body V2_Cases is
            Unsigned_64 (2000 + I * 8));
       end loop;
       Seal (B, 50);
-      Make_Fixed_Array_View (View, False);
-      Hd5_Spot.Fixed_Array.Parse_Block
-        (B (1 .. 50), 1, 8, 5, Info, View, Plan, Error);
-      Assert (Error = None, "FADB parses, got " & Error'Image);
-      Assert (Plan.Count = 4, "four entries");
-      Assert (Plan.Chunk_Bytes = 8, "logical chunk size");
-      Assert (Plan.Entries (1).Addr = 2000, "first address");
-      Assert (Plan.Entries (4).Addr = 2024, "last address");
-      Assert (Plan.Entries (1).Origin (1) = 0
-        and then Plan.Entries (4).Origin (1) = 6, "row-major origins");
+      Assert (Hd5_Spot.Object_Header.Checksum_OK (B, 1, 50),
+        "FADB block checksum");
+      for I in 0 .. 3 loop
+         Hd5_Spot.Fixed_Array.Parse_Entry
+           (B, Buffer_Index (15 + I * 8), 8, 0, False, Raw, Error);
+         Assert (Error = None, "FA entry " & I'Image);
+         Assert (Raw.Addr = Unsigned_64 (2000 + I * 8),
+           "address " & I'Image);
+      end loop;
+      Assert (Info.Max_Entries = 4, "four entries");
    end Test_Fixed_Array_V5;
 
    procedure Test_Fixed_Array_V4_Filtered (T : in out Case_T) is
@@ -354,8 +356,7 @@ package body V2_Cases is
       H : Byte_Buffer (1 .. 64) := [others => 0];
       B : Byte_Buffer (1 .. 128) := [others => 0];
       Info : Hd5_Spot.Fixed_Array.Header_Info;
-      View : Dataset_View;
-      Plan : Chunk_Plan;
+      Raw  : Chunk_Raw;
       Error : Error_Kind;
    begin
       H (1 .. 4) := [Character'Pos ('F'), Character'Pos ('A'),
@@ -380,13 +381,16 @@ package body V2_Cases is
            Unsigned_16 (10 + I));
       end loop;
       Seal (B, 74);
-      Make_Fixed_Array_View (View, True);
-      Hd5_Spot.Fixed_Array.Parse_Block
-        (B (1 .. 74), 1, 8, 4, Info, View, Plan, Error);
-      Assert (Error = None, "v4 FADB parses, got " & Error'Image);
-      Assert (Plan.Count = 4, "four filtered entries");
-      Assert (Plan.Entries (1).Stored_Size = 10, "first stored size");
-      Assert (Plan.Entries (4).Stored_Size = 13, "last stored size");
+      for I in 0 .. 3 loop
+         Hd5_Spot.Fixed_Array.Parse_Entry
+           (B, Buffer_Index (15 + I * 14), 8, 2, True, Raw, Error);
+         Assert (Error = None, "v4 FA entry " & I'Image);
+         Assert (Raw.Addr = Unsigned_64 (2000 + I * 16),
+           "v4 address " & I'Image);
+         Assert (Raw.Stored_Size = Unsigned_64 (10 + I),
+           "v4 stored " & I'Image);
+      end loop;
+      Assert (Info.Entry_Size = 14, "v4 filtered entry size");
    end Test_Fixed_Array_V4_Filtered;
 
    procedure Test_Attribute_V3_Scalar (T : in out Case_T) is

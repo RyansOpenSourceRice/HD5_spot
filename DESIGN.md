@@ -1,4 +1,4 @@
-# DESIGN — hd5_spot v0.12.0
+# DESIGN — hd5_spot v0.13.0
 
 Audience: the next maintainer re-deriving the architecture. `SPECIFICATION.md`
 is the contract; this file is the reasoning. `ROADMAP.md` is the direction.
@@ -554,6 +554,70 @@ zero unproved, peak engine RSS 4.4 GiB under the hard 6 GiB cap.
 The proof cost grew because the new pure parsers add per-field
 checks on file-derived sizes; the strong contracts keep the
 traversal in the SPARK-Off cursor out of the proof.
+
+## Chunked reads: measured facts and layering (v0.13.0)
+
+Every index family was measured with h5py 3.16 / HDF5 2.0 before it
+was implemented; the oracle now pins the layouts:
+
+- Default h5py (earliest format) writes a version-1 chunk B-tree.
+  A 200,000-element int32 dataset chunked at 100 (2,000 chunks)
+  produced a depth-2 tree: a level-1 root with 35 children and
+  57-entry leaves. Node entries are `size(4) mask(4) origin(rank+1
+  offsets) child`, so a rank-1 unfiltered entry is 32 bytes. The leaf
+  terminator key is the right-edge key (size 400), not a zero key.
+- `libver='latest'` with fixed dimensions writes a Fixed Array. The
+  28-byte `FAHD` carried page bits 10 (1,024 entries/page), 2,000
+  max entries and a data-block address. The paged `FADB` prefix is
+  signature/version/client/header-address, a page-init bitmap
+  (ceil(pages/8) bytes, MSB-first), and a checksum; each page is its
+  entries followed by a checksum. Unfiltered entries are the
+  offset-sized address (8 B); filtered entries are address + stored
+  size + mask (20 B in the measured v4 file).
+- One unlimited dimension writes an Extensible Array. The 72-byte
+  `EAHD` carried max-elements bits 32, 4 index-block elements, 16
+  minimum data-block elements, 4 minimum super-block pointers and
+  page bits 10. A 2,000,000-element dataset (200,000 chunks) used
+  29 super blocks; super block 13's `EASB` was 598 bytes: prefix 18,
+  a 64-byte page-init area, 64 data-block addresses, checksum. The
+  page-init bits are numbered continuously per libhdf5:
+  `bit = dblk * npages + page`, MSB-first, not one byte per data
+  block. `EADB` prefixes are 18 bytes (unpaged) or 18 + checksum
+  (paged); paged blocks store full pages of `page_nelmts * entry +
+  checksum`. The direct data-block offset uses the global block
+  index; super-block blocks use the local index, matching
+  `H5EA__lookup_elmt`.
+- Two unlimited dimensions write a v2 B-tree. The header type is 10
+  (unfiltered) or 11 (filtered); node size 2,048 and record size
+  `address + rank*8` (24 B for rank 2) or
+  `address + stored-size + mask + rank*8` (36 B measured). 10,000
+  chunks produced depth 2. Contrary to one third-party description,
+  HDF5 2.0 stores the address first, then the scaled offsets.
+- Partial-edge chunks keep the full chunk byte size on disk; a
+  filtered 50-element edge chunk of a 100-element chunk decompressed
+  to the full 400-byte logical chunk and its stored size was 108.
+- Chunked reads are streaming-only: the cursor walks the index in
+  row-major order or descends it by key; no chunk map is allocated.
+  Unfiltered chunks above 1 MiB are copied in `Max_Read_Chunk`
+  segments; filtered chunks use the existing 1 MiB decompression
+  bound. Unwritten chunks emit the fill value (zero by default),
+  matching libhdf5.
+
+Proof layering follows the dense design: every byte-level decoder
+(`V1_Chunk_Tree`, `Fixed_Array`, `Extensible_Array`, `V2_Btree`) is
+SPARK-On, while the Extensible Array doubling-table geometry, page
+placement and page-bit numbering live in the SPARK-Off cursor. That
+keeps the proven surface to signatures, field widths and checksums;
+the arithmetic-heavy placement is the same kind of orchestration as
+the dense cursor. `Dataset.Locate` remains SPARK-On and now proves
+unlimited dimensions, non-dividing chunk shapes and fill parsing.
+
+A cold gate after v0.13.0: flow 549 checks, Silver 3,466 checks,
+zero unproved, peak engine RSS 3.1 GiB under the hard 6 GiB cap.
+The byte decoders stayed small enough that the previous cap and step
+budget still hold; moving the Extensible Array geometry to the
+SPARK-Off cursor was the difference between a 20-minute partial proof
+and this bounded gate.
 
 ## Why compat is differential against h5py and hdf5-tools
 

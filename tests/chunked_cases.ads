@@ -15,7 +15,7 @@ package Chunked_Cases is
    procedure Test_Single_Chunk_Node (T : in out Case_T);
    procedure Test_Multi_Chunk_Layout (T : in out Case_T);
    procedure Test_Multi_Chunk_Node (T : in out Case_T);
-   procedure Test_Partial_Edge_Refused (T : in out Case_T);
+   procedure Test_Partial_Edge_Accepted (T : in out Case_T);
    procedure Test_Filtered_Refused (T : in out Case_T);
    procedure Test_Filter_Deflate (T : in out Case_T);
    procedure Test_Filter_Shuffle_Deflate (T : in out Case_T);
