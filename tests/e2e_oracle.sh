@@ -2,7 +2,7 @@
 # Copyright 2026 Ryan
 # SPDX-License-Identifier: Apache-2.0
 #
-# End-to-end oracle for hd5_spot v0.13.0: build fixtures with h5import
+# End-to-end oracle for hdf5_spot v0.14.0: build fixtures with h5import
 # and h5py (including libver='latest' version-2 headers, compact and
 # dense links/attributes, every modern chunk index family, partial
 # edges, sparse fill values, and checksums), then check list_group /

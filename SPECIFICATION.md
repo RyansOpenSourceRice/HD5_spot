@@ -1,4 +1,4 @@
-# SPECIFICATION — hd5_spot v0.13.0
+# SPECIFICATION — hdf5_spot v0.14.0
 
 Authoritative behavioral contract. `DESIGN.md` explains why; this file says what.
 `ROADMAP.md` records what is planned. Change the behavior → update this file
@@ -10,8 +10,8 @@ Reads of version-1 and version-2 object headers, old-style
 (symbol-table) and new-style compact groups, and contiguous or chunked
 modern-format datasets, plus multi-dataset nested-group writes with
 creation-time scalar attributes and single-leaf chunked datasets,
-unfiltered or shuffle/deflate filtered. Root package `Hd5_Spot`,
-crate/GPR `hd5_spot`.
+unfiltered or shuffle/deflate filtered. Root package `Hdf5_Spot`,
+crate/GPR `hdf5_spot`.
 
 - Superblock versions 0 (root via the symbol-table entry's header
   address), 2, 3 (root via the object-header address).
@@ -61,10 +61,10 @@ crate/GPR `hd5_spot`.
 - Streaming element reads, single-group listing, attribute listing,
   attribute size query, and exact-size attribute value reads through
   caller-owned chunks.
-- C API: `hd5_open`, `hd5_close`, `hd5_read_at`, `hd5_superblock`,
-  `hd5_last_error`, `hd5_list_names`, `hd5_list_attrs`,
-  `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`,
-  `hd5_write_multi_file`, `hd5_write_multi_file_attrs`
+- C API: `hdf5_open`, `hdf5_close`, `hdf5_read_at`, `hdf5_superblock`,
+  `hdf5_last_error`, `hdf5_list_names`, `hdf5_list_attrs`,
+  `hdf5_attr_size`, `hdf5_read_attr`, `hdf5_write_dataset_file`,
+  `hdf5_write_multi_file`, `hdf5_write_multi_file_attrs`
   (no new error codes; see rules 15/15a/15b).
 - Writing: one contiguous little-endian integer/float dataset per
   file, at a single root-level link (no slashes), or a multi-object
@@ -75,7 +75,7 @@ crate/GPR `hd5_spot`.
   nodes, local heap with one free block), and a version-1 dataset
   header (dataspace without maxima, datatype, contiguous layout
   v3). The value streams from the caller buffer in chunks; values
-  above 1 MiB report `HD5_NO_SPACE`. Existing files are truncated;
+  above 1 MiB report `HDF5_NO_SPACE`. Existing files are truncated;
   partial files may remain after `Io_Error`.
 - Attributes (v0.8.0): created with the file, scalar little-endian
   integer/float values, inline in their object's version-1 header
@@ -85,7 +85,7 @@ crate/GPR `hd5_spot`.
   1..255 bytes, values at most 64 bytes, one message at most 1 KiB,
   one object header at most 4 KiB. Creation-time only: there is no
   append/rewrite path and no continuation emission yet.
-- Out of scope in v0.13.0: filter pipeline versions other than 1/2,
+- Out of scope in v0.14.0: filter pipeline versions other than 1/2,
   user-defined filters, attributes on existing files (append or
   rewrite), dense/fractal-heap writes, filtered fractal heaps,
   non-scalar attributes (arrays),
@@ -111,8 +111,8 @@ crate/GPR `hd5_spot`.
 - `Error_Kind`: None, Truncated, Bad_Signature, Bad_Version, Bad_Offset,
   Bad_Checksum, Bad_Layout, Unsupported, No_Space, Io_Error, Not_Open,
   Bad_Handle, Too_Many_Open, Not_Found.
-- C ABI error codes (`Hd5_Spot.C_API`): `HD5_OK` = 0 through
-  `HD5_NOT_FOUND` = 13, in `Error_Kind` declaration order. New codes
+- C ABI error codes (`Hdf5_Spot.C_API`): `HDF5_OK` = 0 through
+  `HDF5_NOT_FOUND` = 13, in `Error_Kind` declaration order. New codes
   are appended, never inserted, so existing codes stay stable.
 - Caps: `Max_Links` = 256 (entries per group listing, per B-tree node,
   per SNOD), `Max_Name_Len` = 256, `Max_Tree_Nodes` = 64,
@@ -170,7 +170,7 @@ crate/GPR `hd5_spot`.
    little-endian, are accepted. Big-endian data is `Unsupported`.
 8. Contiguous layouts (message versions 3/4/5) resolve directly.
    Chunked layouts resolve through the streaming chunk cursor
-   (`Hd5_Spot.Chunks`) and carry no chunk-count cap:
+   (`Hdf5_Spot.Chunks`) and carry no chunk-count cap:
    - Version-3 layouts use the v1 B-tree (type 1). Every level is
      followed; the key is `size(4) mask(4) offsets((rank+1)*8)` with
      the first `rank` offsets the element origin. Key size is
@@ -201,7 +201,7 @@ crate/GPR `hd5_spot`.
    - A v2 B-tree chunk index uses file types 10 (unfiltered) and 11
      (filtered); records are `address`, optional stored size and mask,
      then `rank` 8-byte scaled offsets. Depth is bounded at 64.
-     `Hd5_Spot.V2_Btree` supplies the node/checksum parsing.
+     `Hdf5_Spot.V2_Btree` supplies the node/checksum parsing.
    - Chunk dimensions are 1 .. their dataspace dimension and need not
      divide it; the last chunk in a dimension is partial. The grid is
      product(ceil(dim/chunk)); the chunk key/origin is aligned to that
@@ -223,7 +223,7 @@ crate/GPR `hd5_spot`.
    size. `Parse_Filter_Pipeline` validates the whole body;
    duplicates, bad order, unknown IDs, and non-zero masks are
    `Unsupported`. Decompression (inflate then unshuffle) and
-   compression (shuffle then deflate) run in `Hd5_Spot.Filters` via
+   compression (shuffle then deflate) run in `Hdf5_Spot.Filters` via
    the C `zlib` shim outside SPARK.
    `Data_Size` is the exact product `elems * elem_size`; wrap in the
    product is `Unsupported`, and an end past `Unsigned_64'Last` is
@@ -297,22 +297,22 @@ crate/GPR `hd5_spot`.
     `Max_Attr_Data` bytes and inline messages above `Max_Attr_Msg`
     bytes are `Unsupported`.
 14. The C attribute calls reuse the existing codes, no new ones:
-    `hd5_attr_size` reports the exact value size, `hd5_read_attr`
+    `hdf5_attr_size` reports the exact value size, `hdf5_read_attr`
     requires `Len` to equal that size exactly (anything else is
-    `HD5_NO_SPACE`), and short listing buffers report `HD5_NO_SPACE`
+    `HDF5_NO_SPACE`), and short listing buffers report `HDF5_NO_SPACE`
     with the total still in `*count`.
-15. The writer (`Hd5_Spot.Writer`) encodes version-2 superblocks,
+15. The writer (`Hdf5_Spot.Writer`) encodes version-2 superblocks,
     single-file one-link group structures, and contiguous dataset
     headers; every
     byte pattern mirrors third-party files field by field. Unsigned
     data uses the fixed-point layout with a clear order byte, so the
     value bytes are exact and only the display class is signed.
-    `hd5_write_dataset_file` validates everything upfront (rank,
+    `hdf5_write_dataset_file` validates everything upfront (rank,
     sizes, product, exact length) and reports `Bad_Layout` for
     malformed input, `Unsupported` for valid-but-unemittable kinds,
     `No_Space` for values above 1 MiB.
 15a. Multi-file writes (`Writer.Plan_Multi_File`,
-   `Groups.Create_Multi_File`, `hd5_write_multi_file`) generalize
+   `Groups.Create_Multi_File`, `hdf5_write_multi_file`) generalize
    rule 15: root plus explicit/implicit groups (total including root
    at most `Max_Write_Groups` = 8) and contiguous datasets (at most
    `Max_Write_Datasets` = 8). Group paths exclude root; dataset
@@ -323,13 +323,13 @@ crate/GPR `hd5_spot`.
    B-tree/heap addresses (dataset links stay cache type 0). Heap
    segments pack NUL-terminated names with one trailing free block.
    Float datatype messages carry precision - 1 in bytes 2-3 (31/63).
-   Each value is at most `Max_Read_Chunk` (1 MiB, `HD5_NO_SPACE`
+   Each value is at most `Max_Read_Chunk` (1 MiB, `HDF5_NO_SPACE`
    above) and metadata at most `Max_Write_Meta` (65536,
    Unsupported above; chunked datasets add one B-tree leaf each,
    up to 5,736 bytes at rank 8).
 15b. Attribute writes (`Writer.Place_Multi_Attrs`,
    `Encode_Attribute_Messages`, `Groups.Create_Multi_File`,
-   `hd5_write_multi_file_attrs`) create scalar attributes with the
+   `hdf5_write_multi_file_attrs`) create scalar attributes with the
    file, mirroring the v0.4.0 read subset: message 0x000C version 1
    (fields padded to 8), fixed-point or floating datatype with the
    same little-endian/order rules as datasets (int 1/2/4/8, float
@@ -347,7 +347,7 @@ crate/GPR `hd5_spot`.
    continuations and refuse dense storage honestly).
 15c. Chunked writes (`Writer.Chunk_Btree_Size`,
    `Encode_Chunk_Btree`, `Dataset_In.Chunk_Rank`/`Chunk_Dims`,
-   `Groups.Create_Multi_File`, `struct hd5_dataset_spec.chunk_rank`)
+   `Groups.Create_Multi_File`, `struct hdf5_dataset_spec.chunk_rank`)
    emit one chunk B-tree leaf (type 1, level 0) per chunked dataset.
    `Chunk_Rank` is 0 for a contiguous dataset; otherwise it equals
    `Rank` and every chunk dim is 1 .. its dataset dim and divides it
@@ -368,7 +368,7 @@ crate/GPR `hd5_spot`.
    chunks above 1 MiB are `Unsupported`.
 15d. Filtered chunk writes (`Writer.Filter_Message_Size`,
    `Encode_Filter_Pipeline`, `Dataset_In.Chunk_Filter`/`Chunk_Level`,
-   `Groups.Chunk_Value`, `struct hd5_dataset_spec.chunk_filter`/
+   `Groups.Chunk_Value`, `struct hdf5_dataset_spec.chunk_filter`/
    `chunk_level`) emit a version-1 filter pipeline message (0x000B)
    with flags 1, the standard NUL names, shuffle before deflate, the
    element size as shuffle's client value, and the level as
@@ -383,10 +383,10 @@ crate/GPR `hd5_spot`.
    a level above 9, a zero or over-cap measured size, or a stored
    size from a caller that did not measure is `Bad_Layout`.
 16. The C boundary never propagates an Ada exception. Every wrapper
-    catches all exceptions and returns a code; `hd5_last_error` text is
+    catches all exceptions and returns a code; `hdf5_last_error` text is
     valid until the next call on the calling thread's sequence. C
     programs that statically link the library must call `adainit` before
-    the first `hd5_*` call and `adafinal` after the last (standard GNAT
+    the first `hdf5_*` call and `adafinal` after the last (standard GNAT
     practice; see `tests/e2e_c_smoke.c`).
 17. All `src/` parsing units are `SPARK_Mode => On`. `Stream_File`,
     `Groups`, `Dense`, `Chunks`, `Dataset_Stream`, `Filters`, and
@@ -414,11 +414,11 @@ crate/GPR `hd5_spot`.
     heaps, a B-tree type other than 1/5/8, and a heap object prefix
     above `Max_Object_Prefix` = 1024 are `Unsupported`. No new error
     codes are introduced.
-18b. The C listing calls stream dense storage: `hd5_list_names` and
-    `hd5_list_attrs` emit NUL-separated names until `cap`, then
-    return `HD5_NO_SPACE` with `*count` still reporting the exact
+18b. The C listing calls stream dense storage: `hdf5_list_names` and
+    `hdf5_list_attrs` emit NUL-separated names until `cap`, then
+    return `HDF5_NO_SPACE` with `*count` still reporting the exact
     total from the B-tree header (or the compact/old-style walk). A
-    total above `int'Last` is `HD5_UNSUPPORTED` because the C count
+    total above `int'Last` is `HDF5_UNSUPPORTED` because the C count
     is an `int`. The Ada `List_Group`/`List_Attributes` arrays remain
     bounded convenience calls (`Max_Links` = 256, `Max_Attrs` = 64);
     the unbounded Ada API is the cursor/visitor pair. Old-style
@@ -432,10 +432,10 @@ crate/GPR `hd5_spot`.
     `Groups.Attr_Storage`, `Groups.Open_Links`/`Next_Link`,
     `Groups.Open_Attributes`/`Next_Attribute`, `Links.Dense_Info`,
     `Links.Parse_Link_Body`, `Attributes.Dense_Info`, the pure
-    `Hd5_Spot.V2_Btree` and `Hd5_Spot.Fractal_Heap` packages, and the
-    `Hd5_Spot.Dense` cursor units. Existing calls keep their
-    signatures and error codes; `hd5_list_names`/`hd5_list_attrs`
-    keep `HD5_NO_SPACE` but now report the full total for dense
+    `Hdf5_Spot.V2_Btree` and `Hdf5_Spot.Fractal_Heap` packages, and the
+    `Hdf5_Spot.Dense` cursor units. Existing calls keep their
+    signatures and error codes; `hdf5_list_names`/`hdf5_list_attrs`
+    keep `HDF5_NO_SPACE` but now report the full total for dense
     groups and attribute sets.
 20. Public API changes in v0.13.0: added `Chunks.Open_Chunks`,
     `Next_Chunk`, `Find_Chunk`, and `Total`; `Dataset_Stream.Read`;
@@ -448,6 +448,13 @@ crate/GPR `hd5_spot`.
     `Groups.Resolve_Single_Chunk`, `Dataset.Chunk_Plan`,
     `Dataset.Chunk_Array`, `Dataset.Parse_Chunk_Node`, and
     `Dataset.Parse_Single_Chunk_Node`. The C ABI is unchanged.
+21. Naming (v0.14.0): the Alire crate and GPR are `hdf5_spot`, the Ada
+    package is `Hdf5_Spot`, Ada and C shim files use the `hdf5_spot-*`
+    / `hdf5_filters.c` names, the public header is
+    `include/hdf5_spot.h`, C functions are `hdf5_*`, and C error
+    constants are `HDF5_*`. The file format, error meanings, and
+    supported subsets are unchanged. This is a breaking pre-1.0 C ABI
+    change; bindings must update their include path and symbols.
 
 18. Silver (absence of run-time errors) is the starting point, proven
     with `gnatprove --mode=silver --level=2 --checks-as-errors=on`.

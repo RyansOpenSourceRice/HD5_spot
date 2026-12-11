@@ -4,8 +4,8 @@
 with AUnit.Test_Caller;
 with AUnit.Assertions; use AUnit.Assertions;
 with Interfaces; use Interfaces;
-with Hd5_Spot; use Hd5_Spot;
-with Hd5_Spot.Symbol; use Hd5_Spot.Symbol;
+with Hdf5_Spot; use Hdf5_Spot;
+with Hdf5_Spot.Symbol; use Hdf5_Spot.Symbol;
 
 package body Symbol_Cases is
 

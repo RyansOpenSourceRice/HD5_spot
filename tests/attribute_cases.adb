@@ -4,8 +4,8 @@
 with AUnit.Test_Caller;
 with AUnit.Assertions; use AUnit.Assertions;
 with Interfaces; use Interfaces;
-with Hd5_Spot; use Hd5_Spot;
-with Hd5_Spot.Attributes; use Hd5_Spot.Attributes;
+with Hdf5_Spot; use Hdf5_Spot;
+with Hdf5_Spot.Attributes; use Hdf5_Spot.Attributes;
 
 package body Attribute_Cases is
 

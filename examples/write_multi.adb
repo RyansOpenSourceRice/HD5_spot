@@ -10,16 +10,16 @@ with Ada.Command_Line; use Ada.Command_Line;
 with Ada.Text_IO; use Ada.Text_IO;
 with Interfaces; use Interfaces;
 with System;
-with Hd5_Spot; use Hd5_Spot;
-with Hd5_Spot.Dataset; use Hd5_Spot.Dataset;
-with Hd5_Spot.Groups;
-with Hd5_Spot.Writer;
+with Hdf5_Spot; use Hdf5_Spot;
+with Hdf5_Spot.Dataset; use Hdf5_Spot.Dataset;
+with Hdf5_Spot.Groups;
+with Hdf5_Spot.Writer;
 
 procedure Write_Multi is
    Error : Error_Kind;
-   Groups : Hd5_Spot.Groups.Group_Name_Array;
-   Data  : Hd5_Spot.Groups.Dataset_Spec_Array;
-   Attrs : Hd5_Spot.Groups.Attr_Spec_Array :=
+   Groups : Hdf5_Spot.Groups.Group_Name_Array;
+   Data  : Hdf5_Spot.Groups.Dataset_Spec_Array;
+   Attrs : Hdf5_Spot.Groups.Attr_Spec_Array :=
      [others =>
         (Target_Len => 0, Target => [others => ' '],
          Name_Len => 0, Name => [others => ' '],
@@ -87,7 +87,7 @@ begin
          Dims => [others => 0], D_Class => 0, D_Flags => 0,
          D_Size => 0, Data_Addr => System.Null_Address, Data_Len => 0,
          Chunk_Rank => 0, Chunk_Dims => [others => 0],
-         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Filter => Hdf5_Spot.Writer.Filter_None,
          Chunk_Level => 0);
    end loop;
    Data (1) :=
@@ -97,7 +97,7 @@ begin
       D_Class => Class_Fixed_Point, D_Flags => 16#08#, D_Size => 4,
       Data_Addr => D1'Address, Data_Len => 96,
        Chunk_Rank => 0, Chunk_Dims => [others => 0],
-         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Filter => Hdf5_Spot.Writer.Filter_None,
          Chunk_Level => 0);
    Data (2) :=
      (Path_Len => 9, Path => ['g', 'r', 'p', '/', 'g', 'd', 'a', 't',
@@ -106,7 +106,7 @@ begin
       D_Class => Class_Fixed_Point, D_Flags => 16#08#, D_Size => 4,
       Data_Addr => D2'Address, Data_Len => 96,
        Chunk_Rank => 0, Chunk_Dims => [others => 0],
-         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Filter => Hdf5_Spot.Writer.Filter_None,
          Chunk_Level => 0);
    Data (3) :=
      (Path_Len => 13,
@@ -116,9 +116,9 @@ begin
       D_Class => Class_Floating, D_Flags => 16#20#, D_Size => 8,
       Data_Addr => D3'Address, Data_Len => 64,
        Chunk_Rank => 0, Chunk_Dims => [others => 0],
-         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Filter => Hdf5_Spot.Writer.Filter_None,
          Chunk_Level => 0);
-   Hd5_Spot.Groups.Create_Multi_File
+   Hdf5_Spot.Groups.Create_Multi_File
      (Argument (1), 2, Groups, 3, Data, 0, Attrs, Error);
    if Error /= None then
       Put_Line (Standard_Error, "write_multi failed: " & Error'Image);

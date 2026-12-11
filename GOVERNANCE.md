@@ -31,8 +31,9 @@ request reviews.
   changes should open an issue first so the SPECIFICATION delta can be
   agreed before code exists.
 - **Downstream users:** owed a stable C ABI once v1.0.0 lands; until
-  then, minor versions may reshape Ada-internal APIs (the `hd5_*` C
-  names are stable from v0.1.0).
+  then, minor versions may reshape Ada-internal APIs. The `hdf5_*` C
+  names were stable from v0.1.0 through v0.13.0 and changed once, in
+  the v0.14.0 HDF5 rename; they are stable again from v0.14.0.
 
 ## Decision process
 

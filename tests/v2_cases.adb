@@ -4,13 +4,13 @@
 with AUnit.Test_Caller;
 with AUnit.Assertions; use AUnit.Assertions;
 with Interfaces; use Interfaces;
-with Hd5_Spot; use Hd5_Spot;
-with Hd5_Spot.Attributes;
-with Hd5_Spot.Dataset; use Hd5_Spot.Dataset;
-with Hd5_Spot.Fixed_Array;
-with Hd5_Spot.Object_Header;
-with Hd5_Spot.Links;
-with Hd5_Spot.Object_Header;
+with Hdf5_Spot; use Hdf5_Spot;
+with Hdf5_Spot.Attributes;
+with Hdf5_Spot.Dataset; use Hdf5_Spot.Dataset;
+with Hdf5_Spot.Fixed_Array;
+with Hdf5_Spot.Object_Header;
+with Hdf5_Spot.Links;
+with Hdf5_Spot.Object_Header;
 
 package body V2_Cases is
 
@@ -74,15 +74,15 @@ package body V2_Cases is
    procedure Test_Prefix_Flags (T : in out Case_T) is
       pragma Unreferenced (T);
       B : Byte_Buffer (1 .. 40) := [others => 0];
-      Info : Hd5_Spot.Object_Header.Prefix_Info;
+      Info : Hdf5_Spot.Object_Header.Prefix_Info;
       Error : Error_Kind;
    begin
-      B (1 .. 4) := Hd5_Spot.Object_Header.Header_Magic;
+      B (1 .. 4) := Hdf5_Spot.Object_Header.Header_Magic;
       B (5) := 2;
       --  flags: width 2 (value 1) plus timestamps (bit 5).
       B (6) := 16#21#;
       Put_LE16 (B, 23, 100);
-      Hd5_Spot.Object_Header.Parse_V2_Prefix (B, 1, Info, Error);
+      Hdf5_Spot.Object_Header.Parse_V2_Prefix (B, 1, Info, Error);
       Assert (Error = None, "v2 prefix parses, got " & Error'Image);
       Assert (Info.Prefix_Length = 24, "timestamps add 16 bytes");
       Assert (Info.Chunk0_Size = 100, "chunk size");
@@ -92,11 +92,11 @@ package body V2_Cases is
       --  flags: width 1, creation order tracked (bit 2), phase
       --  values (bit 4).
       B := [others => 0];
-      B (1 .. 4) := Hd5_Spot.Object_Header.Header_Magic;
+      B (1 .. 4) := Hdf5_Spot.Object_Header.Header_Magic;
       B (5) := 2;
       B (6) := 16#14#;
       B (11) := 7;
-      Hd5_Spot.Object_Header.Parse_V2_Prefix (B, 1, Info, Error);
+      Hdf5_Spot.Object_Header.Parse_V2_Prefix (B, 1, Info, Error);
       Assert (Error = None, "phase prefix parses");
       Assert (Info.Prefix_Length = 11, "phase adds 4 bytes");
       Assert (Info.Chunk0_Size = 7, "small chunk");
@@ -106,7 +106,7 @@ package body V2_Cases is
    procedure Test_Message_Creation_Order (T : in out Case_T) is
       pragma Unreferenced (T);
       B : Byte_Buffer (1 .. 16) := [others => 0];
-      Msg : Hd5_Spot.Object_Header.V2_Message;
+      Msg : Hdf5_Spot.Object_Header.V2_Message;
       Done : Boolean;
       Error : Error_Kind;
    begin
@@ -115,7 +115,7 @@ package body V2_Cases is
       B (4) := 16#01#;
       Put_LE16 (B, 5, 9);      --  creation order field
       B (7 .. 9) := [1, 2, 3];
-      Hd5_Spot.Object_Header.Next_V2_Message
+      Hdf5_Spot.Object_Header.Next_V2_Message
         (B, 1, 9, True, Done, Msg, Error);
       Assert (Error = None and then not Done, "message decodes");
       Assert (Msg.M_Type = 16#0C# and then Msg.Size = 3, "type and size");
@@ -132,18 +132,18 @@ package body V2_Cases is
       end loop;
       Seal (B, 20);
       Assert
-        (Hd5_Spot.Object_Header.Checksum_OK (B, 1, 20),
+        (Hdf5_Spot.Object_Header.Checksum_OK (B, 1, 20),
          "checksum validates");
       B (5) := B (5) xor 16#FF#;
       Assert
-        (not Hd5_Spot.Object_Header.Checksum_OK (B, 1, 20),
+        (not Hdf5_Spot.Object_Header.Checksum_OK (B, 1, 20),
          "corrupted checksum refused");
    end Test_Checksum;
 
    procedure Test_Compact_Links (T : in out Case_T) is
       pragma Unreferenced (T);
       B : Byte_Buffer (1 .. 128) := [others => 0];
-      Links : Hd5_Spot.Links.Link_Array;
+      Links : Hdf5_Spot.Links.Link_Array;
       Count : Natural;
       Error : Error_Kind;
    begin
@@ -166,7 +166,7 @@ package body V2_Cases is
       B (75) := 1;
       B (76) := Character'Pos ('x');
       Put_LE64 (B, 77, 5000);
-      Hd5_Spot.Links.List_Compact
+      Hdf5_Spot.Links.List_Compact
         (B, 1, 8, 8, Links, Count, Error);
       Assert (Error = None, "compact links parse, got " & Error'Image);
       Assert (Count = 1, "one link");
@@ -178,7 +178,7 @@ package body V2_Cases is
    procedure Test_Dense_Links_Refused (T : in out Case_T) is
       pragma Unreferenced (T);
       B : Byte_Buffer (1 .. 128) := [others => 0];
-      Links : Hd5_Spot.Links.Link_Array;
+      Links : Hdf5_Spot.Links.Link_Array;
       Count : Natural;
       Error : Error_Kind;
    begin
@@ -189,7 +189,7 @@ package body V2_Cases is
       Put_LE16 (B, 19, 18);
       --  Heap address 16 (defined) means dense storage.
       Put_LE64 (B, 27, 16);
-      Hd5_Spot.Links.List_Compact
+      Hdf5_Spot.Links.List_Compact
         (B, 1, 8, 8, Links, Count, Error);
       Assert (Error = Unsupported, "dense links refused");
    end Test_Dense_Links_Refused;
@@ -197,7 +197,7 @@ package body V2_Cases is
    procedure Test_Soft_Link_Refused (T : in out Case_T) is
       pragma Unreferenced (T);
       B : Byte_Buffer (1 .. 128) := [others => 0];
-      Links : Hd5_Spot.Links.Link_Array;
+      Links : Hdf5_Spot.Links.Link_Array;
       Count : Natural;
       Error : Error_Kind;
    begin
@@ -216,7 +216,7 @@ package body V2_Cases is
       B (59) := 1;             --  soft link
       B (60) := 1;             --  name length
       B (61) := Character'Pos ('s');
-      Hd5_Spot.Links.List_Compact
+      Hdf5_Spot.Links.List_Compact
         (B, 1, 8, 8, Links, Count, Error);
       Assert (Error = Unsupported, "soft link refused");
    end Test_Soft_Link_Refused;
@@ -315,7 +315,7 @@ package body V2_Cases is
       pragma Unreferenced (T);
       H : Byte_Buffer (1 .. 64) := [others => 0];
       B : Byte_Buffer (1 .. 128) := [others => 0];
-      Info : Hd5_Spot.Fixed_Array.Header_Info;
+      Info : Hdf5_Spot.Fixed_Array.Header_Info;
       Raw  : Chunk_Raw;
       Error : Error_Kind;
    begin
@@ -327,7 +327,7 @@ package body V2_Cases is
       Put_LE64 (H, 9, 4);
       Put_LE64 (H, 17, 1000);
       Seal (H, 28);
-      Hd5_Spot.Fixed_Array.Parse_Header (H, 1, 8, 8, Info, Error);
+      Hdf5_Spot.Fixed_Array.Parse_Header (H, 1, 8, 8, Info, Error);
       Assert (Error = None, "FAHD parses, got " & Error'Image);
 
       B (1 .. 4) := [Character'Pos ('F'), Character'Pos ('A'),
@@ -339,10 +339,10 @@ package body V2_Cases is
            Unsigned_64 (2000 + I * 8));
       end loop;
       Seal (B, 50);
-      Assert (Hd5_Spot.Object_Header.Checksum_OK (B, 1, 50),
+      Assert (Hdf5_Spot.Object_Header.Checksum_OK (B, 1, 50),
         "FADB block checksum");
       for I in 0 .. 3 loop
-         Hd5_Spot.Fixed_Array.Parse_Entry
+         Hdf5_Spot.Fixed_Array.Parse_Entry
            (B, Buffer_Index (15 + I * 8), 8, 0, False, Raw, Error);
          Assert (Error = None, "FA entry " & I'Image);
          Assert (Raw.Addr = Unsigned_64 (2000 + I * 8),
@@ -355,7 +355,7 @@ package body V2_Cases is
       pragma Unreferenced (T);
       H : Byte_Buffer (1 .. 64) := [others => 0];
       B : Byte_Buffer (1 .. 128) := [others => 0];
-      Info : Hd5_Spot.Fixed_Array.Header_Info;
+      Info : Hdf5_Spot.Fixed_Array.Header_Info;
       Raw  : Chunk_Raw;
       Error : Error_Kind;
    begin
@@ -367,7 +367,7 @@ package body V2_Cases is
       Put_LE64 (H, 9, 4);
       Put_LE64 (H, 17, 1000);
       Seal (H, 28);
-      Hd5_Spot.Fixed_Array.Parse_Header (H, 1, 8, 8, Info, Error);
+      Hdf5_Spot.Fixed_Array.Parse_Header (H, 1, 8, 8, Info, Error);
       Assert (Error = None, "v4 FAHD parses, got " & Error'Image);
 
       B (1 .. 4) := [Character'Pos ('F'), Character'Pos ('A'),
@@ -382,7 +382,7 @@ package body V2_Cases is
       end loop;
       Seal (B, 74);
       for I in 0 .. 3 loop
-         Hd5_Spot.Fixed_Array.Parse_Entry
+         Hdf5_Spot.Fixed_Array.Parse_Entry
            (B, Buffer_Index (15 + I * 14), 8, 2, True, Raw, Error);
          Assert (Error = None, "v4 FA entry " & I'Image);
          Assert (Raw.Addr = Unsigned_64 (2000 + I * 16),
@@ -415,7 +415,7 @@ package body V2_Cases is
         [16#10#, 16#08#, 0, 0, 4, 0, 0, 0, 0, 0, 16#20#, 0];
       B (24 .. 27) := [2, 0, 0, 0];
       Put_LE32 (B, 28, 11);
-      Hd5_Spot.Attributes.Attr_Value_At
+      Hdf5_Spot.Attributes.Attr_Value_At
         (B, 1, 31, Class, Elem, D_Pos, D_Len, Error);
       Assert (Error = None, "v3 scalar attribute parses, got "
         & Error'Image);

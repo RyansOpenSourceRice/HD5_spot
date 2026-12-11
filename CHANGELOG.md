@@ -1,15 +1,31 @@
 # Changelog
 
-All notable changes to `hd5_spot` are documented here.
+All notable changes to `hdf5_spot` are documented here.
 Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
+
+## [0.14.0] - 2026-12-11
+
+### Changed
+
+- Renamed the project and every shipped identifier to the HDF5 prefix:
+  the Alire crate and GPR are `hdf5_spot`, the Ada package is
+  `Hdf5_Spot`, the Ada source and C shim files use `hdf5_spot-*` /
+  `hdf5_filters.c`, the public header is `include/hdf5_spot.h`, the C
+  functions are `hdf5_*`, and the C error constants are `HDF5_*`.
+- This is a breaking pre-1.0 source and C ABI change; existing bindings
+  must update their include path and symbol names. File-format
+  behavior, error meanings, and the reader/writer subsets are
+  unchanged.
+- Repository and documentation URLs now point at
+  `https://github.com/RyansOpenSourceRice/HDF5_spot`.
 
 ## [0.13.0] - 2026-12-11
 
 ### Added
 
-- Streaming chunk cursor (`Hd5_Spot.Chunks`): `Open_Chunks`,
+- Streaming chunk cursor (`Hdf5_Spot.Chunks`): `Open_Chunks`,
   `Next_Chunk`, `Find_Chunk`, and `Total`, with no chunk-count cap.
   One index node/page and (for filtered data) one logical chunk are
   held in memory; chunks are produced in row-major index order and
@@ -36,7 +52,7 @@ Format follows Keep a Changelog; versioning follows SemVer.
   ambiguous fill forms fail only if a hole is actually read.
 - Unfiltered chunks above 1 MiB stream in bounded segments;
   filtered chunks keep the existing 1 MiB logical / stored caps.
-- `Hd5_Spot.Dataset_Stream.Read`: a reusable row-major streaming
+- `Hdf5_Spot.Dataset_Stream.Read`: a reusable row-major streaming
   reader with a caller sink, used by `read_dataset`.
 - AUnit suite `Chunk_Index` (7 routines): multi-level v1 nodes,
   paged FA prefix/bitmap/entries, EA header/entry decoding, v2 B-tree
@@ -64,7 +80,7 @@ Format follows Keep a Changelog; versioning follows SemVer.
   geometry, page placement, and page-bit numbering live in the
   SPARK-Off cursor. Fixed Array and v1/v2 B-tree decoders stay
   SPARK-On.
-- The C ABI is unchanged; `hd5_read_at` remains the raw-offset
+- The C ABI is unchanged; `hdf5_read_at` remains the raw-offset
   primitive.
 
 ### Out of scope (tracked in ROADMAP.md)
@@ -98,11 +114,11 @@ Format follows Keep a Changelog; versioning follows SemVer.
   forms.
 - Streaming APIs: `Groups.Link_Storage`/`Attr_Storage`,
   `Groups.Open_Links`/`Next_Link`, `Groups.Open_Attributes`/
-  `Next_Attribute`, plus `Hd5_Spot.Dense` cursors. Name lookup uses
+  `Next_Attribute`, plus `Hdf5_Spot.Dense` cursors. Name lookup uses
   the Jenkins hash and descends the index without scanning; a real
   hash collision falls back to an equal-hash scan.
-- C API: `hd5_list_names`/`hd5_list_attrs` stream dense storage and
-  report `HD5_NO_SPACE` with the exact total when the buffer is
+- C API: `hdf5_list_names`/`hdf5_list_attrs` stream dense storage and
+  report `HDF5_NO_SPACE` with the exact total when the buffer is
   short, so dense groups/attribute sets are not count-capped. No new
   functions or error codes.
 - AUnit suite `Dense` (8 routines: BTHD/layout, BTIN child pointers,
@@ -115,7 +131,7 @@ Format follows Keep a Changelog; versioning follows SemVer.
   and the `e2e_c_dense` streaming count check.
 - Differential compat matrix (79 checks) adds dense group/attribute
   names and values against h5py and the C streaming count.
-- Proof: flow 521 checks, Silver 3,248 checks, zero unproved, peak HD5
+- Proof: flow 521 checks, Silver 3,248 checks, zero unproved, peak HDF5
   toolchain RSS 4.4 GiB under the 6 GiB cap (the sampler also sees
   concurrent unrelated proof jobs).
 
@@ -183,7 +199,7 @@ Format follows Keep a Changelog; versioning follows SemVer.
 - Dense attribute storage (`Attribute Info` with a defined fractal
   heap) now reports `Unsupported` instead of listing no attributes.
 - Proof: flow 388 checks, Silver 2,669 checks, zero unproved, peak
-  HD5 toolchain RSS 2.2 GiB under the 6 GiB cap.
+  HDF5 toolchain RSS 2.2 GiB under the 6 GiB cap.
 
 ### Out of scope (tracked in ROADMAP.md)
 
@@ -210,9 +226,9 @@ Format follows Keep a Changelog; versioning follows SemVer.
   of stored sizes.
 - Deflate output that exceeds the logical chunk (incompressible
   data) is written as-is with mask zero, matching libhdf5.
-- C API: `struct hd5_dataset_spec` gains `chunk_filter` and
+- C API: `struct hdf5_dataset_spec` gains `chunk_filter` and
   `chunk_level` (appended; zero means no filter) plus the
-  `HD5_FILTER_*` constants. No new functions or error codes;
+  `HDF5_FILTER_*` constants. No new functions or error codes;
   callers still zero-initialise the struct.
 - Example `write_filtered` (contiguous + shuffle + deflate +
   shuffle+deflate + an incompressible deflate dataset) and C twin
@@ -257,9 +273,9 @@ Format follows Keep a Changelog; versioning follows SemVer.
   row-major buffer into equal-sized chunk payloads, the inverse of
   the reader's row-wise gather. Contiguous and chunked datasets can
   share one file.
-- C API: `struct hd5_dataset_spec` gains `chunk_rank` and
-  `chunk_dims[8]`; `hd5_write_multi_file` and
-  `hd5_write_multi_file_attrs` accept chunked datasets with no new
+- C API: `struct hdf5_dataset_spec` gains `chunk_rank` and
+  `chunk_dims[8]`; `hdf5_write_multi_file` and
+  `hdf5_write_multi_file_attrs` accept chunked datasets with no new
   functions or error codes. Callers must zero-initialise the struct
   (zero means contiguous).
 - Example `write_chunked` (contiguous rank-2, chunked rank-2, chunked
@@ -296,9 +312,9 @@ Format follows Keep a Changelog; versioning follows SemVer.
   message at most 1 KiB, one object header at most 4 KiB.
   Unknown targets, duplicate names, and out-of-subset dtypes report
   `Bad_Layout`/`Unsupported`, never a miswrite.
-- C API `hd5_write_multi_file_attrs` with `struct hd5_attr_spec`
+- C API `hdf5_write_multi_file_attrs` with `struct hdf5_attr_spec`
   (binding only; the Ada planner owns all validation and encoding).
-  `hd5_write_multi_file` is unchanged and delegates with zero
+  `hdf5_write_multi_file` is unchanged and delegates with zero
   attributes.
 - Example `write_attrs` (root int32, group int16, dataset float64)
   and C test `e2e_c_write_attrs`; Ada and C producers are
@@ -329,7 +345,7 @@ Format follows Keep a Changelog; versioning follows SemVer.
   metadata cap). HDF5 H5Fcreate/H5Gcreate/H5Dcreate file-level
   equivalent, single-shot; h5py auto-create-intermediate-groups
   norm; empty groups and over-cap links stay Unsupported.
-- C API `hd5_write_multi_file` with `struct hd5_dataset_spec`
+- C API `hdf5_write_multi_file` with `struct hdf5_dataset_spec`
   (groups array plus dataset specs, no new error codes); Ada/C
   producers share the planner and are byte-identical.
 - Fix: float datatype messages now carry precision - 1 in bytes
@@ -375,7 +391,7 @@ Format follows Keep a Changelog; versioning follows SemVer.
   equal to the element size) and per-entry `Stored_Size` in the
   chunk map; unknown IDs, bad order, duplicates, and masks stay
   `Unsupported`.
-- `Hd5_Spot.Filters` (SPARK Off) plus `src/c_shim/hd5_filters.c`
+- `Hdf5_Spot.Filters` (SPARK Off) plus `src/c_shim/hdf5_filters.c`
   (`inflate` via `zlib uncompress`, out-of-place `unshuffle`);
   `read_dataset` decompresses each chunk then scatters row-wise
   with the same order defense (two 1 MiB buffers, logical chunk
@@ -418,11 +434,11 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ### Added
 
-- Write path: `Hd5_Spot.Writer` encoders (v2 superblock with Jenkins
+- Write path: `Hdf5_Spot.Writer` encoders (v2 superblock with Jenkins
   lookup3 checksum, one-link group header/B-tree/SNOD/heap, v1
   dataset headers) plus `Groups.Create_Dataset_File` orchestration
   (layout planning with wrap checks, drift checks, streamed value).
-  C API: `hd5_write_dataset_file` (existing codes reused, none new).
+  C API: `hdf5_write_dataset_file` (existing codes reused, none new).
 - Examples `write_dataset` (Ada) and `e2e_c_write` (C); E2E
   round-trip (write → h5dump/h5ls/h5py verify → byte-identical
   read-back).
@@ -434,11 +450,11 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ### Added
 
-- Scalar attribute reads: `Hd5_Spot.Attributes` (SPARK, message
+- Scalar attribute reads: `Hdf5_Spot.Attributes` (SPARK, message
   0x000C versions 1/2/3, LE integer/float, rank-0 dataspaces) plus
   `Groups` orchestration (bounded listing, exact-size value reads,
   Not_Found for missing names, Unsupported for unreadable data).
-- C API: `hd5_list_attrs`, `hd5_attr_size`, `hd5_read_attr`
+- C API: `hdf5_list_attrs`, `hdf5_attr_size`, `hdf5_read_attr`
   (existing codes reused, no new ones) and header declarations.
 - Object-header continuation following in `Groups.Read_Header`
   (bounded: 4 blocks, 4 KiB image), normalizing modern files for
@@ -460,11 +476,11 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ### Added
 
-- Old-style group traversal: `Hd5_Spot.Symbol` (symbol-table message,
-  B-tree v1, SNOD, local heap, heap names) plus `Hd5_Spot.Groups`
+- Old-style group traversal: `Hdf5_Spot.Symbol` (symbol-table message,
+  B-tree v1, SNOD, local heap, heap names) plus `Hdf5_Spot.Groups`
   orchestration (bounded listing, `/a/b` path resolution, Not_Found).
-- C API: `hd5_list_names` (+ `HD5_NOT_FOUND` = 13, appended so existing
-  codes are stable) and the public `include/hd5_spot.h` (documents the
+- C API: `hdf5_list_names` (+ `HDF5_NOT_FOUND` = 13, appended so existing
+  codes are stable) and the public `include/hdf5_spot.h` (documents the
   `adainit`/`adafinal` requirement for static linking).
 - Examples `list_group`, `read_dataset` (raw elements to stdout).
 - E2E oracle (`tests/e2e_oracle.sh` + `tests/e2e_c_smoke.c`): `h5import`
@@ -501,10 +517,10 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ### Added
 
-- Phase-1 subset scaffold: `Hd5_Spot` root types, `Superblock` (v0/v2/v3),
+- Phase-1 subset scaffold: `Hdf5_Spot` root types, `Superblock` (v0/v2/v3),
   `Dataset` (v1 object-header walk, contiguous LE locate, streaming plan),
   `Stream_File` backend, `Writer` API shape, `C_API`
-  (`hd5_open/close/read_at/superblock/last_error`).
+  (`hdf5_open/close/read_at/superblock/last_error`).
 - Governance set: README, SPECIFICATION, DESIGN, ROADMAP, MAINTAINERS,
   GOVERNANCE, CITATION.cff, SECURITY, AGENTS, THIRD_PARTY_NOTICES,
   project ontology, CI (pre-commit gate, build-test-prove, sast,

@@ -1,14 +1,14 @@
 cff-version: 1.2.0
-title: HD5_spot
+title: HDF5_spot
 message: If you use this software, please cite it as below.
 type: software
 authors:
   - given-names: Ryan
     affiliation: RyansOpenSourceRice
-repository-code: https://github.com/RyansOpenSourceRice/HD5_spot
+repository-code: https://github.com/RyansOpenSourceRice/HDF5_spot
 license: Apache-2.0
-version: 0.13.0
-date-released: 2026-12-10
+version: 0.14.0
+date-released: 2026-12-11
 keywords:
   - hdf5
   - ada

@@ -13,7 +13,7 @@
 
 #include <stdio.h>
 #include <string.h>
-#include "hd5_spot.h"
+#include "hdf5_spot.h"
 
 extern void adainit(void);
 extern void adafinal(void);
@@ -45,19 +45,19 @@ int run(const char *path) {
   unsigned char version = 0;
   unsigned long long eof_at = 0, root_at = 0;
 
-  rc = hd5_open(path, &h);
-  if (rc != HD5_OK || h <= 0) {
-    fprintf(stderr, "open: %s\n", hd5_last_error());
+  rc = hdf5_open(path, &h);
+  if (rc != HDF5_OK || h <= 0) {
+    fprintf(stderr, "open: %s\n", hdf5_last_error());
     return 1;
   }
-  rc = hd5_superblock(h, &version, &eof_at, &root_at);
-  if (rc != HD5_OK || (version != 0 && version != 2 && version != 3)) {
-    fprintf(stderr, "superblock: %s\n", hd5_last_error());
+  rc = hdf5_superblock(h, &version, &eof_at, &root_at);
+  if (rc != HDF5_OK || (version != 0 && version != 2 && version != 3)) {
+    fprintf(stderr, "superblock: %s\n", hdf5_last_error());
     return 1;
   }
-  rc = hd5_list_names(h, "/", buf, sizeof buf, &count);
-  if (rc != HD5_OK || count != 4) {
-    fprintf(stderr, "list: %s (count=%d)\n", hd5_last_error(), count);
+  rc = hdf5_list_names(h, "/", buf, sizeof buf, &count);
+  if (rc != HDF5_OK || count != 4) {
+    fprintf(stderr, "list: %s (count=%d)\n", hdf5_last_error(), count);
     return 1;
   }
   {
@@ -80,14 +80,14 @@ int run(const char *path) {
     }
   }
   /* Missing group resolves to NOT_FOUND, never a crash. */
-  rc = hd5_list_names(h, "/nope", buf, sizeof buf, &count);
-  if (rc != HD5_NOT_FOUND) {
+  rc = hdf5_list_names(h, "/nope", buf, sizeof buf, &count);
+  if (rc != HDF5_NOT_FOUND) {
     fprintf(stderr, "missing group: rc=%d\n", rc);
     return 1;
   }
-  rc = hd5_close(h);
-  if (rc != HD5_OK) {
-    fprintf(stderr, "close: %s\n", hd5_last_error());
+  rc = hdf5_close(h);
+  if (rc != HDF5_OK) {
+    fprintf(stderr, "close: %s\n", hdf5_last_error());
     return 1;
   }
   printf("C smoke OK (superblock v%u, root has %d links)\n", version, 4);
@@ -102,14 +102,14 @@ int run_attrs(const char *path) {
   unsigned long long size = 0;
   unsigned char val[8];
 
-  rc = hd5_open(path, &h);
-  if (rc != HD5_OK || h <= 0) {
-    fprintf(stderr, "attr open: %s\n", hd5_last_error());
+  rc = hdf5_open(path, &h);
+  if (rc != HDF5_OK || h <= 0) {
+    fprintf(stderr, "attr open: %s\n", hdf5_last_error());
     return 1;
   }
-  rc = hd5_list_attrs(h, "/", buf, sizeof buf, &count);
-  if (rc != HD5_OK || count != 2) {
-    fprintf(stderr, "attr list: %s (count=%d)\n", hd5_last_error(), count);
+  rc = hdf5_list_attrs(h, "/", buf, sizeof buf, &count);
+  if (rc != HDF5_OK || count != 2) {
+    fprintf(stderr, "attr list: %s (count=%d)\n", hdf5_last_error(), count);
     return 1;
   }
   {
@@ -129,31 +129,31 @@ int run_attrs(const char *path) {
       return 1;
     }
   }
-  rc = hd5_attr_size(h, "/", "root_int", &size);
-  if (rc != HD5_OK || size != 8) {
-    fprintf(stderr, "attr size: %s (size=%llu)\n", hd5_last_error(), size);
+  rc = hdf5_attr_size(h, "/", "root_int", &size);
+  if (rc != HDF5_OK || size != 8) {
+    fprintf(stderr, "attr size: %s (size=%llu)\n", hdf5_last_error(), size);
     return 1;
   }
-  rc = hd5_read_attr(h, "/", "root_int", val, sizeof val);
-  if (rc != HD5_OK || val[0] != 42) {
-    fprintf(stderr, "attr read: %s\n", hd5_last_error());
+  rc = hdf5_read_attr(h, "/", "root_int", val, sizeof val);
+  if (rc != HDF5_OK || val[0] != 42) {
+    fprintf(stderr, "attr read: %s\n", hdf5_last_error());
     return 1;
   }
   /* Present-but-unreadable data refuses honestly. */
-  rc = hd5_read_attr(h, "/dset", "units", val, sizeof val);
-  if (rc != HD5_UNSUPPORTED) {
+  rc = hdf5_read_attr(h, "/dset", "units", val, sizeof val);
+  if (rc != HDF5_UNSUPPORTED) {
     fprintf(stderr, "string attr: rc=%d\n", rc);
     return 1;
   }
   /* Missing names are NOT_FOUND, never a crash. */
-  rc = hd5_attr_size(h, "/dset", "nosuch", &size);
-  if (rc != HD5_NOT_FOUND) {
+  rc = hdf5_attr_size(h, "/dset", "nosuch", &size);
+  if (rc != HDF5_NOT_FOUND) {
     fprintf(stderr, "missing attr: rc=%d\n", rc);
     return 1;
   }
-  rc = hd5_close(h);
-  if (rc != HD5_OK) {
-    fprintf(stderr, "attr close: %s\n", hd5_last_error());
+  rc = hdf5_close(h);
+  if (rc != HDF5_OK) {
+    fprintf(stderr, "attr close: %s\n", hdf5_last_error());
     return 1;
   }
   printf("C smoke attrs OK (2 root attrs, root_int=42)\n");

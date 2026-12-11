@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * C filtered-chunk write test: create the same file as
- * examples/write_filtered through hd5_write_multi_file
+ * examples/write_filtered through hdf5_write_multi_file
  * (H5Pset_chunk + H5Pset_shuffle/H5Pset_deflate + H5Dwrite
  * equivalent, single-shot), then verify the datasets through the
  * same ABI. Byte comparison against the Ada producer happens in
@@ -13,7 +13,7 @@
 
 #include <stdio.h>
 #include <string.h>
-#include "hd5_spot.h"
+#include "hdf5_spot.h"
 
 extern void adainit(void);
 extern void adafinal(void);
@@ -40,7 +40,7 @@ int main(int argc, char **argv) {
   unsigned long long ck2[8] = {4, 4, 0, 0, 0, 0, 0, 0};
   unsigned long long ck3[8] = {3, 0, 0, 0, 0, 0, 0, 0};
   const char *groups[1] = {"grp"};
-  struct hd5_dataset_spec ds[5];
+  struct hdf5_dataset_spec ds[5];
   unsigned int x = 1;
   int i;
 
@@ -79,7 +79,7 @@ int main(int argc, char **argv) {
   ds[1].len = sizeof d2;
   ds[1].chunk_rank = 2;
   memcpy(ds[1].chunk_dims, ck2, sizeof ck2);
-  ds[1].chunk_filter = HD5_FILTER_SHUFFLE;
+  ds[1].chunk_filter = HDF5_FILTER_SHUFFLE;
 
   ds[2].path = "grp/defl";
   ds[2].rank = 2;
@@ -90,7 +90,7 @@ int main(int argc, char **argv) {
   ds[2].len = sizeof d3;
   ds[2].chunk_rank = 2;
   memcpy(ds[2].chunk_dims, ck2, sizeof ck2);
-  ds[2].chunk_filter = HD5_FILTER_DEFLATE;
+  ds[2].chunk_filter = HDF5_FILTER_DEFLATE;
   ds[2].chunk_level = 4;
 
   ds[3].path = "grp/sd1";
@@ -102,7 +102,7 @@ int main(int argc, char **argv) {
   ds[3].len = sizeof d4;
   ds[3].chunk_rank = 1;
   memcpy(ds[3].chunk_dims, ck3, sizeof ck3);
-  ds[3].chunk_filter = HD5_FILTER_SHUFFLE_DEFLATE;
+  ds[3].chunk_filter = HDF5_FILTER_SHUFFLE_DEFLATE;
   ds[3].chunk_level = 4;
 
   ds[4].path = "grp/noisy";
@@ -114,37 +114,37 @@ int main(int argc, char **argv) {
   ds[4].len = sizeof d5;
   ds[4].chunk_rank = 2;
   memcpy(ds[4].chunk_dims, ck2, sizeof ck2);
-  ds[4].chunk_filter = HD5_FILTER_DEFLATE;
+  ds[4].chunk_filter = HDF5_FILTER_DEFLATE;
   ds[4].chunk_level = 4;
 
   adainit();
-  rc = hd5_write_multi_file(argv[1], groups, 1, ds, 5);
-  if (rc != HD5_OK) {
-    fprintf(stderr, "write_multi_file: %s\n", hd5_last_error());
+  rc = hdf5_write_multi_file(argv[1], groups, 1, ds, 5);
+  if (rc != HDF5_OK) {
+    fprintf(stderr, "write_multi_file: %s\n", hdf5_last_error());
     adafinal();
     return 1;
   }
-  rc = hd5_open(argv[1], &h);
-  if (rc != HD5_OK || h <= 0) {
-    fprintf(stderr, "open: %s\n", hd5_last_error());
+  rc = hdf5_open(argv[1], &h);
+  if (rc != HDF5_OK || h <= 0) {
+    fprintf(stderr, "open: %s\n", hdf5_last_error());
     adafinal();
     return 1;
   }
-  rc = hd5_list_names(h, "/", buf, sizeof buf, &count);
-  if (rc != HD5_OK || count != 2) {
-    fprintf(stderr, "root list: %s (count=%d)\n", hd5_last_error(), count);
+  rc = hdf5_list_names(h, "/", buf, sizeof buf, &count);
+  if (rc != HDF5_OK || count != 2) {
+    fprintf(stderr, "root list: %s (count=%d)\n", hdf5_last_error(), count);
     adafinal();
     return 1;
   }
-  rc = hd5_list_names(h, "/grp", buf, sizeof buf, &count);
-  if (rc != HD5_OK || count != 4) {
-    fprintf(stderr, "grp list: %s (count=%d)\n", hd5_last_error(), count);
+  rc = hdf5_list_names(h, "/grp", buf, sizeof buf, &count);
+  if (rc != HDF5_OK || count != 4) {
+    fprintf(stderr, "grp list: %s (count=%d)\n", hdf5_last_error(), count);
     adafinal();
     return 1;
   }
-  rc = hd5_close(h);
-  if (rc != HD5_OK) {
-    fprintf(stderr, "close: %s\n", hd5_last_error());
+  rc = hdf5_close(h);
+  if (rc != HDF5_OK) {
+    fprintf(stderr, "close: %s\n", hdf5_last_error());
     adafinal();
     return 1;
   }

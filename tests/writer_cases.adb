@@ -4,23 +4,23 @@
 with AUnit.Test_Caller;
 with AUnit.Assertions; use AUnit.Assertions;
 with Interfaces; use Interfaces;
-with Hd5_Spot; use Hd5_Spot;
-with Hd5_Spot.Dataset; use Hd5_Spot.Dataset;
-with Hd5_Spot.Attributes;
-with Hd5_Spot.Filters;
-with Hd5_Spot.Groups;
-with Hd5_Spot.Chunks;
-with Hd5_Spot.Stream_File;
-with Hd5_Spot.Superblock; use Hd5_Spot.Superblock;
-with Hd5_Spot.Symbol; use Hd5_Spot.Symbol;
-with Hd5_Spot.Writer; use Hd5_Spot.Writer;
+with Hdf5_Spot; use Hdf5_Spot;
+with Hdf5_Spot.Dataset; use Hdf5_Spot.Dataset;
+with Hdf5_Spot.Attributes;
+with Hdf5_Spot.Filters;
+with Hdf5_Spot.Groups;
+with Hdf5_Spot.Chunks;
+with Hdf5_Spot.Stream_File;
+with Hdf5_Spot.Superblock; use Hdf5_Spot.Superblock;
+with Hdf5_Spot.Symbol; use Hdf5_Spot.Symbol;
+with Hdf5_Spot.Writer; use Hdf5_Spot.Writer;
 with System;
 
 package body Writer_Cases is
 
    --  Empty attribute sets for the pre-v0.8.0 planner/creation cases.
-   subtype Principal_Attrs is Hd5_Spot.Writer.Attr_In_Array;
-   subtype Spec_Attrs is Hd5_Spot.Groups.Attr_Spec_Array;
+   subtype Principal_Attrs is Hdf5_Spot.Writer.Attr_In_Array;
+   subtype Spec_Attrs is Hdf5_Spot.Groups.Attr_Spec_Array;
    No_Attrs : constant Principal_Attrs :=
      [others =>
         (Target_Len => 0, Target => [others => 0],
@@ -251,7 +251,7 @@ package body Writer_Cases is
       Seg_Len : Natural;
       Seg_Err : Error_Kind;
       Off     : Natural := 0;
-      H     : Hd5_Spot.Stream_File.Handle;
+      H     : Hdf5_Spot.Stream_File.Handle;
       Error : Error_Kind;
    begin
       --  257 x 1024 int32 values: two streaming chunks through
@@ -264,23 +264,23 @@ package body Writer_Cases is
          Data (4 * I - 1) := 0;
          Data (4 * I) := 0;
       end loop;
-      Hd5_Spot.Groups.Create_Dataset_File
+      Hdf5_Spot.Groups.Create_Dataset_File
         ("test_write_tmp.h5", "big", 2, Dims, 0, 16#08#, 4,
          Data, Error);
       Assert (Error = None, "write ok, got " & Error'Image);
-      Hd5_Spot.Stream_File.Open_Read ("test_write_tmp.h5", H, Error);
+      Hdf5_Spot.Stream_File.Open_Read ("test_write_tmp.h5", H, Error);
       Assert (Error = None, "reopen ok");
-      Hd5_Spot.Stream_File.Read_At (H, 0, Head, Error);
+      Hdf5_Spot.Stream_File.Read_At (H, 0, Head, Error);
       Assert (Error = None, "head read ok");
       Parse (Head, Head'First, Super, Error);
       Assert (Error = None and then Super.Version = 2,
         "v2 superblock round trip");
-      Hd5_Spot.Groups.Resolve_Path
+      Hdf5_Spot.Groups.Resolve_Path
         (H, Super.Root_Header_Address,
          Super.Size_Of_Offsets, Super.Size_Of_Lengths,
          "/big", Addr, Error);
       Assert (Error = None, "resolve ok, got " & Error'Image);
-      Hd5_Spot.Groups.Read_Header
+      Hdf5_Spot.Groups.Read_Header
         (H, Addr, Super.Size_Of_Offsets, Super.Size_Of_Lengths,
          Hdr, Hdr_Total, Error);
       Assert (Error = None, "header ok");
@@ -294,20 +294,20 @@ package body Writer_Cases is
       while not Is_Done (Cur) loop
          Next_Segment (Cur, Max_Read_Chunk, Seg_At, Seg_Len, Seg_Err);
          exit when Seg_Err /= None;
-         Hd5_Spot.Stream_File.Read_At
+         Hdf5_Spot.Stream_File.Read_At
            (H, Seg_At,
             Got (Got'First + Off .. Got'First + Off + Seg_Len - 1), Error);
          exit when Error /= None;
          Off := Off + Seg_Len;
       end loop;
-      Hd5_Spot.Stream_File.Close (H);
+      Hdf5_Spot.Stream_File.Close (H);
       Assert (Seg_Err = None and then Error = None, "stream ok");
       Assert (Got = Data, "bytes round trip");
    end Test_Round_Trip_File;
 
    procedure Test_Plan_Multi (T : in out Case_T) is
       pragma Unreferenced (T);
-      use Hd5_Spot.Writer;
+      use Hdf5_Spot.Writer;
       G : Group_In_Array;
       D : Dataset_In_Array;
       L : Multi_Layout;
@@ -329,7 +329,7 @@ package body Writer_Cases is
             Dims => [others => 0], D_Class => 0, D_Flags => 0,
             D_Size => 0, Data_Len => 0,
             Chunk_Rank => 0, Chunk_Dims => [others => 0],
-         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Filter => Hdf5_Spot.Writer.Filter_None,
          Chunk_Level => 0);
       end loop;
       G (1) := (Len => 3, Text => [others => 0]);
@@ -381,7 +381,7 @@ package body Writer_Cases is
 
    procedure Test_Multi_Encoders (T : in out Case_T) is
       pragma Unreferenced (T);
-      use Hd5_Spot.Writer;
+      use Hdf5_Spot.Writer;
       Links : Child_Array;
       Buf : Byte_Buffer (1 .. 4096) := [others => 0];
       Last : Natural := 0;
@@ -422,7 +422,7 @@ package body Writer_Cases is
 
    procedure Test_Multi_Refusals (T : in out Case_T) is
       pragma Unreferenced (T);
-      use Hd5_Spot.Writer;
+      use Hdf5_Spot.Writer;
       G : Group_In_Array;
       D : Dataset_In_Array;
       L : Multi_Layout;
@@ -444,7 +444,7 @@ package body Writer_Cases is
             Dims => [others => 0], D_Class => 0, D_Flags => 0,
             D_Size => 0, Data_Len => 0,
             Chunk_Rank => 0, Chunk_Dims => [others => 0],
-         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Filter => Hdf5_Spot.Writer.Filter_None,
          Chunk_Level => 0);
       end loop;
       --  Duplicate dataset paths are malformed.
@@ -484,12 +484,12 @@ package body Writer_Cases is
 
    procedure Test_Multi_Round_Trip (T : in out Case_T) is
       pragma Unreferenced (T);
-      use Hd5_Spot.Groups;
+      use Hdf5_Spot.Groups;
       G : Group_Name_Array;
       Specs : Dataset_Spec_Array;
       D1 : Byte_Buffer (1 .. 96) := [others => 0];
       D2 : Byte_Buffer (1 .. 64) := [others => 0];
-      H : Hd5_Spot.Stream_File.Handle;
+      H : Hdf5_Spot.Stream_File.Handle;
       Head : Byte_Buffer (1 .. 512) := [others => 0];
       Super : Superblock_View;
       Addr : File_Offset;
@@ -510,7 +510,7 @@ package body Writer_Cases is
             D_Size => 0, Data_Addr => System.Null_Address,
             Data_Len => 0, Chunk_Rank => 0,
             Chunk_Dims => [others => 0],
-         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Filter => Hdf5_Spot.Writer.Filter_None,
          Chunk_Level => 0);
       end loop;
       for I in 1 .. 24 loop
@@ -526,7 +526,7 @@ package body Writer_Cases is
          D_Class => Class_Fixed_Point, D_Flags => 16#08#,
          D_Size => 4, Data_Addr => D1'Address, Data_Len => 96,
          Chunk_Rank => 0, Chunk_Dims => [others => 0],
-         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Filter => Hdf5_Spot.Writer.Filter_None,
          Chunk_Level => 0);
       Specs (2) :=
         (Path_Len => 13,
@@ -536,21 +536,21 @@ package body Writer_Cases is
          D_Class => Class_Fixed_Point, D_Flags => 16#08#,
          D_Size => 8, Data_Addr => D2'Address, Data_Len => 64,
          Chunk_Rank => 0, Chunk_Dims => [others => 0],
-         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Filter => Hdf5_Spot.Writer.Filter_None,
          Chunk_Level => 0);
       Create_Multi_File ("test_multi_tmp.h5", 1, G, 2, Specs, 0, No_Attrs_Specs, Error);
       Assert (Error = None, "multi write ok, got " & Error'Image);
-      Hd5_Spot.Stream_File.Open_Read ("test_multi_tmp.h5", H, Error);
+      Hdf5_Spot.Stream_File.Open_Read ("test_multi_tmp.h5", H, Error);
       Assert (Error = None, "reopen ok");
-      Hd5_Spot.Stream_File.Read_At (H, 0, Head, Error);
+      Hdf5_Spot.Stream_File.Read_At (H, 0, Head, Error);
       Assert (Error = None, "head ok");
       Parse (Head, Head'First, Super, Error);
       Assert (Error = None and then Super.Version = 2, "v2 root");
-      Hd5_Spot.Groups.Resolve_Path
+      Hdf5_Spot.Groups.Resolve_Path
         (H, Super.Root_Header_Address, Super.Size_Of_Offsets,
          Super.Size_Of_Lengths, "/grp/sub/fdata", Addr, Error);
       Assert (Error = None, "nested resolve ok, got " & Error'Image);
-      Hd5_Spot.Groups.Read_Header
+      Hdf5_Spot.Groups.Read_Header
         (H, Addr, Super.Size_Of_Offsets, Super.Size_Of_Lengths,
          Hdr, Hdr_Total, Error);
       Assert (Error = None, "nested header ok");
@@ -558,11 +558,11 @@ package body Writer_Cases is
         Super.Size_Of_Offsets, Super.Size_Of_Lengths, View, Error);
       Assert (Error = None, "nested locate ok, got " & Error'Image);
       Assert (View.Data_Size = 64, "nested size");
-      Hd5_Spot.Stream_File.Read_At
+      Hdf5_Spot.Stream_File.Read_At
         (H, View.Data_Offset, Got (1 .. 64), Error);
       Assert (Error = None, "nested value ok");
       Assert (Got (1 .. 64) = D2, "nested bytes round trip");
-      Hd5_Spot.Stream_File.Close (H);
+      Hdf5_Spot.Stream_File.Close (H);
    end Test_Multi_Round_Trip;
 
 
@@ -606,7 +606,7 @@ package body Writer_Cases is
             Dims => [others => 0], D_Class => 0, D_Flags => 0,
             D_Size => 0, Data_Len => 0,
             Chunk_Rank => 0, Chunk_Dims => [others => 0],
-         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Filter => Hdf5_Spot.Writer.Filter_None,
          Chunk_Level => 0);
       end loop;
       G (1).Len := 3;
@@ -717,7 +717,7 @@ package body Writer_Cases is
             Dims => [others => 0], D_Class => 0, D_Flags => 0,
             D_Size => 0, Data_Len => 0,
             Chunk_Rank => 0, Chunk_Dims => [others => 0],
-         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Filter => Hdf5_Spot.Writer.Filter_None,
          Chunk_Level => 0);
       end loop;
       D (1).Path_Len := 4;
@@ -794,18 +794,18 @@ package body Writer_Cases is
 
    procedure Test_Attr_Round_Trip (T : in out Case_T) is
       pragma Unreferenced (T);
-      use Hd5_Spot.Groups;
+      use Hdf5_Spot.Groups;
       G : Group_Name_Array;
       Specs : Dataset_Spec_Array;
       Attrs : Attr_Spec_Array := No_Attrs_Specs;
       Values : Byte_Buffer (1 .. 16) := [others => 0];
-      H : Hd5_Spot.Stream_File.Handle;
+      H : Hdf5_Spot.Stream_File.Handle;
       Head : Byte_Buffer (1 .. 512) := [others => 0];
       Super : Superblock_View;
       Hdr : Byte_Buffer (1 .. 4096);
       Hdr_Total : Natural;
       Addr : File_Offset;
-      Want : Byte_Buffer (1 .. Hd5_Spot.Attributes.Max_Attr_Name) :=
+      Want : Byte_Buffer (1 .. Hdf5_Spot.Attributes.Max_Attr_Name) :=
         [others => 0];
       Class : Unsigned_8;
       Size : Positive;
@@ -824,7 +824,7 @@ package body Writer_Cases is
             D_Size => 0, Data_Addr => System.Null_Address,
             Data_Len => 0, Chunk_Rank => 0,
             Chunk_Dims => [others => 0],
-         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Filter => Hdf5_Spot.Writer.Filter_None,
          Chunk_Level => 0);
       end loop;
       for I in 1 .. 4 loop
@@ -837,7 +837,7 @@ package body Writer_Cases is
          D_Class => Class_Fixed_Point, D_Flags => 16#08#,
          D_Size => 4, Data_Addr => Values'Address, Data_Len => 16,
        Chunk_Rank => 0, Chunk_Dims => [others => 0],
-         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Filter => Hdf5_Spot.Writer.Filter_None,
          Chunk_Level => 0);
       Attrs (1) :=
         (Target_Len => 0, Target => [others => ' '],
@@ -861,15 +861,15 @@ package body Writer_Cases is
       Create_Multi_File
         ("test_attrs_tmp.h5", 1, G, 1, Specs, 3, Attrs, Error);
       Assert (Error = None, "attr write ok, got " & Error'Image);
-      Hd5_Spot.Stream_File.Open_Read ("test_attrs_tmp.h5", H, Error);
+      Hdf5_Spot.Stream_File.Open_Read ("test_attrs_tmp.h5", H, Error);
       Assert (Error = None, "attr reopen ok");
-      Hd5_Spot.Stream_File.Read_At (H, 0, Head, Error);
+      Hdf5_Spot.Stream_File.Read_At (H, 0, Head, Error);
       Assert (Error = None, "attr superblock read");
       Parse (Head, Head'First, Super, Error);
       Assert (Error = None and then Super.Version = 2, "attr v2 root");
 
       --  Root attribute.
-      Hd5_Spot.Groups.Read_Header
+      Hdf5_Spot.Groups.Read_Header
         (H, Super.Root_Header_Address, Super.Size_Of_Offsets,
          Super.Size_Of_Lengths, Hdr, Hdr_Total, Error);
       Assert (Error = None, "root header read");
@@ -882,7 +882,7 @@ package body Writer_Cases is
          Unsigned_8 (Character'Pos ('i')),
          Unsigned_8 (Character'Pos ('o')),
          Unsigned_8 (Character'Pos ('n'))];
-      Hd5_Spot.Attributes.Find_Value
+      Hdf5_Spot.Attributes.Find_Value
         (Hdr (1 .. Hdr_Total), Hdr'First, Super.Size_Of_Offsets,
          Super.Size_Of_Lengths, Want (1 .. 7),
          Class, Size, Pos, Len, Error);
@@ -892,11 +892,11 @@ package body Writer_Cases is
       Assert (Hdr (Pos .. Pos + 3) = [7, 0, 0, 0], "root attr value");
 
       --  Dataset attribute.
-      Hd5_Spot.Groups.Resolve_Path
+      Hdf5_Spot.Groups.Resolve_Path
         (H, Super.Root_Header_Address, Super.Size_Of_Offsets,
          Super.Size_Of_Lengths, "grp/dset", Addr, Error);
       Assert (Error = None, "attr resolve ok");
-      Hd5_Spot.Groups.Read_Header
+      Hdf5_Spot.Groups.Read_Header
         (H, Addr, Super.Size_Of_Offsets, Super.Size_Of_Lengths,
          Hdr, Hdr_Total, Error);
       Assert (Error = None, "dset header read");
@@ -907,7 +907,7 @@ package body Writer_Cases is
          Unsigned_8 (Character'Pos ('a')),
          Unsigned_8 (Character'Pos ('l')),
          Unsigned_8 (Character'Pos ('e'))];
-      Hd5_Spot.Attributes.Find_Value
+      Hdf5_Spot.Attributes.Find_Value
         (Hdr (1 .. Hdr_Total), Hdr'First, Super.Size_Of_Offsets,
          Super.Size_Of_Lengths, Want (1 .. 5),
          Class, Size, Pos, Len, Error);
@@ -916,7 +916,7 @@ package body Writer_Cases is
         "dset attr type");
       Assert (Hdr (Pos .. Pos + 7) =
         [0, 0, 0, 0, 0, 0, 248, 63], "dset attr value");
-      Hd5_Spot.Stream_File.Close (H);
+      Hdf5_Spot.Stream_File.Close (H);
    end Test_Attr_Round_Trip;
 
    procedure Test_Chunk_Plan (T : in out Case_T) is
@@ -936,7 +936,7 @@ package body Writer_Cases is
             Dims => [others => 0], D_Class => 0, D_Flags => 0,
             D_Size => 0, Data_Len => 0,
             Chunk_Rank => 0, Chunk_Dims => [others => 0],
-         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Filter => Hdf5_Spot.Writer.Filter_None,
          Chunk_Level => 0);
       end loop;
       D (1).Path_Len := 1;
@@ -1004,7 +1004,7 @@ package body Writer_Cases is
             Dims => [others => 0], D_Class => 0, D_Flags => 0,
             D_Size => 0, Data_Len => 0,
             Chunk_Rank => 0, Chunk_Dims => [others => 0],
-         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Filter => Hdf5_Spot.Writer.Filter_None,
          Chunk_Level => 0);
       end loop;
       D (1).Path_Len := 1;
@@ -1056,19 +1056,19 @@ package body Writer_Cases is
 
    procedure Test_Chunk_Round_Trip (T : in out Case_T) is
       pragma Unreferenced (T);
-      use Hd5_Spot.Groups;
+      use Hdf5_Spot.Groups;
       G : Group_Name_Array;
       Specs : Dataset_Spec_Array;
       Attrs : Attr_Spec_Array := No_Attrs_Specs;
       Values : Byte_Buffer (1 .. 64) := [others => 0];
-      H : Hd5_Spot.Stream_File.Handle;
+      H : Hdf5_Spot.Stream_File.Handle;
       Head : Byte_Buffer (1 .. 512) := [others => 0];
       Super : Superblock_View;
       Hdr : Byte_Buffer (1 .. 4096);
       Hdr_Total : Natural;
       Addr : File_Offset;
       View : Dataset_View;
-      Cur  : Hd5_Spot.Chunks.Cursor;
+      Cur  : Hdf5_Spot.Chunks.Cursor;
       Ent  : Chunk_Entry;
       Done : Boolean;
       Idx  : Unsigned_64;
@@ -1088,7 +1088,7 @@ package body Writer_Cases is
             D_Size => 0, Data_Addr => System.Null_Address,
             Data_Len => 0, Chunk_Rank => 0,
             Chunk_Dims => [others => 0],
-         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Filter => Hdf5_Spot.Writer.Filter_None,
          Chunk_Level => 0);
       end loop;
       for I in 1 .. 16 loop
@@ -1101,21 +1101,21 @@ package body Writer_Cases is
          D_Class => Class_Fixed_Point, D_Flags => 16#08#,
          D_Size => 4, Data_Addr => Values'Address, Data_Len => 64,
          Chunk_Rank => 2, Chunk_Dims => [2, 2, others => 0],
-         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Filter => Hdf5_Spot.Writer.Filter_None,
          Chunk_Level => 0);
       Create_Multi_File ("test_chunk_tmp.h5", 1, G, 1, Specs, 0, Attrs, Error);
       Assert (Error = None, "chunk write ok, got " & Error'Image);
-      Hd5_Spot.Stream_File.Open_Read ("test_chunk_tmp.h5", H, Error);
+      Hdf5_Spot.Stream_File.Open_Read ("test_chunk_tmp.h5", H, Error);
       Assert (Error = None, "chunk reopen ok");
-      Hd5_Spot.Stream_File.Read_At (H, 0, Head, Error);
+      Hdf5_Spot.Stream_File.Read_At (H, 0, Head, Error);
       Assert (Error = None, "chunk head read");
       Parse (Head, Head'First, Super, Error);
       Assert (Error = None and then Super.Version = 2, "chunk v2 root");
-      Hd5_Spot.Groups.Resolve_Path
+      Hdf5_Spot.Groups.Resolve_Path
         (H, Super.Root_Header_Address, Super.Size_Of_Offsets,
          Super.Size_Of_Lengths, "grp/c", Addr, Error);
       Assert (Error = None, "chunk resolve ok");
-      Hd5_Spot.Groups.Read_Header
+      Hdf5_Spot.Groups.Read_Header
         (H, Addr, Super.Size_Of_Offsets, Super.Size_Of_Lengths,
          Hdr, Hdr_Total, Error);
       Assert (Error = None, "chunk header read");
@@ -1125,12 +1125,12 @@ package body Writer_Cases is
       Assert (View.Is_Chunked, "view marked chunked");
       Assert (View.Chunk_Dims (1) = 2 and then View.Chunk_Dims (2) = 2,
         "chunk dims read back");
-      Hd5_Spot.Chunks.Open
+      Hdf5_Spot.Chunks.Open
         (H, View, Super.Size_Of_Offsets, Super.Size_Of_Lengths, Cur, Error);
       Assert (Error = None, "chunk cursor ok, got " & Error'Image);
       Assert (View.Chunk_Bytes = 16, "16 bytes per chunk");
       for K in 0 .. 3 loop
-         Hd5_Spot.Chunks.Next_Chunk (Cur, Idx, Ent, Done, Error);
+         Hdf5_Spot.Chunks.Next_Chunk (Cur, Idx, Ent, Done, Error);
          Assert (Error = None and then not Done, "chunk " & K'Image);
          Assert (Idx = Unsigned_64 (K), "chunk index " & K'Image);
          if K = 0 then
@@ -1149,19 +1149,19 @@ package body Writer_Cases is
               "fourth origin");
          end if;
       end loop;
-      Hd5_Spot.Chunks.Next_Chunk (Cur, Idx, Ent, Done, Error);
+      Hdf5_Spot.Chunks.Next_Chunk (Cur, Idx, Ent, Done, Error);
       Assert (Error = None and then Done, "cursor exhausted");
-      Hd5_Spot.Stream_File.Read_At (H, Addr0, Got, Error);
+      Hdf5_Spot.Stream_File.Read_At (H, Addr0, Got, Error);
       Assert (Error = None, "first chunk read");
       Assert (Got (1 .. 16) =
         [1, 0, 0, 0, 2, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0],
         "first chunk bytes");
-      Hd5_Spot.Stream_File.Read_At (H, Addr3, Got, Error);
+      Hdf5_Spot.Stream_File.Read_At (H, Addr3, Got, Error);
       Assert (Error = None, "last chunk read");
       Assert (Got (1 .. 16) =
         [11, 0, 0, 0, 12, 0, 0, 0, 15, 0, 0, 0, 16, 0, 0, 0],
         "last chunk bytes");
-      Hd5_Spot.Stream_File.Close (H);
+      Hdf5_Spot.Stream_File.Close (H);
    end Test_Chunk_Round_Trip;
 
    procedure Test_Filter_Plan (T : in out Case_T) is
@@ -1310,20 +1310,20 @@ package body Writer_Cases is
 
    procedure Test_Filter_Round_Trip (T : in out Case_T) is
       pragma Unreferenced (T);
-      use Hd5_Spot.Groups;
+      use Hdf5_Spot.Groups;
       G : Group_Name_Array;
       Specs : Dataset_Spec_Array;
       Attrs : Attr_Spec_Array := No_Attrs_Specs;
       Values : Byte_Buffer (1 .. 64) := [others => 0];
       Noisy  : Byte_Buffer (1 .. 64) := [others => 0];
-      H : Hd5_Spot.Stream_File.Handle;
+      H : Hdf5_Spot.Stream_File.Handle;
       Head : Byte_Buffer (1 .. 512) := [others => 0];
       Super : Superblock_View;
       Hdr : Byte_Buffer (1 .. 4096);
       Hdr_Total : Natural;
       Addr : File_Offset;
       View : Dataset_View;
-      Cur  : Hd5_Spot.Chunks.Cursor;
+      Cur  : Hdf5_Spot.Chunks.Cursor;
       Ent  : Chunk_Entry;
       Done : Boolean;
       Idx  : Unsigned_64;
@@ -1344,11 +1344,11 @@ package body Writer_Cases is
 
       procedure Read_And_Check (Path : String; Expect : Byte_Buffer) is
       begin
-         Hd5_Spot.Groups.Resolve_Path
+         Hdf5_Spot.Groups.Resolve_Path
            (H, Super.Root_Header_Address, Super.Size_Of_Offsets,
             Super.Size_Of_Lengths, Path, Addr, Error);
          Assert (Error = None, "filter resolve " & Path);
-         Hd5_Spot.Groups.Read_Header
+         Hdf5_Spot.Groups.Read_Header
            (H, Addr, Super.Size_Of_Offsets, Super.Size_Of_Lengths,
             Hdr, Hdr_Total, Error);
          Assert (Error = None, "filter header " & Path);
@@ -1356,21 +1356,21 @@ package body Writer_Cases is
            Super.Size_Of_Lengths, View, Error);
          Assert (Error = None, "filter locate " & Path);
          Assert (View.Is_Filtered, "filtered view " & Path);
-         Hd5_Spot.Chunks.Open
+         Hdf5_Spot.Chunks.Open
            (H, View, Super.Size_Of_Offsets, Super.Size_Of_Lengths, Cur, Error);
          Assert (Error = None, "filter cursor " & Path);
          for E in 1 .. 4 loop
-            Hd5_Spot.Chunks.Next_Chunk (Cur, Idx, Ent, Done, Error);
+            Hdf5_Spot.Chunks.Next_Chunk (Cur, Idx, Ent, Done, Error);
             Assert (Error = None and then not Done,
               "filtered chunk " & Path);
             Assert (Ent.Stored_Size /= 0
               and then Ent.Stored_Size <= Unsigned_64 (Max_Stored_Chunk),
               "stored size in range " & Path);
-            Hd5_Spot.Stream_File.Read_At
+            Hdf5_Spot.Stream_File.Read_At
               (H, Ent.Addr,
                Stored (1 .. Buffer_Index (Natural (Ent.Stored_Size))), Error);
             Assert (Error = None, "stored read " & Path);
-            Hd5_Spot.Filters.Decompress_Chunk
+            Hdf5_Spot.Filters.Decompress_Chunk
               (Stored, Natural (Ent.Stored_Size),
                Decomp, Natural (View.Chunk_Bytes),
                View.Has_Shuffle, View.Has_Deflate,
@@ -1434,14 +1434,14 @@ package body Writer_Cases is
       Create_Multi_File
         ("test_filter_tmp.h5", 1, G, 2, Specs, 0, Attrs, Error);
       Assert (Error = None, "filter write ok, got " & Error'Image);
-      Hd5_Spot.Stream_File.Open_Read ("test_filter_tmp.h5", H, Error);
+      Hdf5_Spot.Stream_File.Open_Read ("test_filter_tmp.h5", H, Error);
       Assert (Error = None, "filter reopen ok");
-      Hd5_Spot.Stream_File.Read_At (H, 0, Head, Error);
+      Hdf5_Spot.Stream_File.Read_At (H, 0, Head, Error);
       Parse (Head, Head'First, Super, Error);
       Assert (Error = None and then Super.Version = 2, "filter v2 root");
       Read_And_Check ("grp/f", Values);
       Read_And_Check ("grp/n", Noisy);
-      Hd5_Spot.Stream_File.Close (H);
+      Hdf5_Spot.Stream_File.Close (H);
    end Test_Filter_Round_Trip;
 
    function Suite return Access_Test_Suite is

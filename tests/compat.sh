@@ -2,7 +2,7 @@
 # Copyright 2026 Ryan
 # SPDX-License-Identifier: Apache-2.0
 #
-# Differential compat oracle: compare HD5_spot against the reference
+# Differential compat oracle: compare HDF5_spot against the reference
 # HDF5 stack (h5py/libhdf5 + hdf5-tools) on identical multi-dataset
 # nested-group trees. Producers: Ada/C/h5py for contiguous, chunked,
 # attribute, and filtered-chunk files (h5py uses libver='earliest'),
@@ -58,7 +58,7 @@ alr exec -- gprbuild -P tests/c_smoke.gpr >/dev/null || {
 }
 
 echo "compat versions:"
-echo "  hd5_spot: $(grep '^version' alire.toml | head -1)"
+echo "  hdf5_spot: $(grep '^version' alire.toml | head -1)"
 echo "  hdf5-tools: $(h5ls -V 2>&1 | head -1)"
 if command -v python3 >/dev/null 2>&1; then
   echo "  h5py:     $(python3 -c 'import h5py; print(h5py.version.version, h5py.version.hdf5_version)' 2>/dev/null || echo absent)"

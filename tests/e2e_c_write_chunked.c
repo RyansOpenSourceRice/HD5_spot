@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * C chunked write test: create the same mixed file as
- * examples/write_chunked through hd5_write_multi_file
+ * examples/write_chunked through hdf5_write_multi_file
  * (H5Fcreate/H5Gcreate/H5Dcreate/H5Dwrite equivalent, single-shot),
  * including the chunking property, then verify the datasets through
  * the same ABI. Byte comparison against the Ada producer happens in
@@ -13,7 +13,7 @@
 
 #include <stdio.h>
 #include <string.h>
-#include "hd5_spot.h"
+#include "hdf5_spot.h"
 
 extern void adainit(void);
 extern void adafinal(void);
@@ -38,7 +38,7 @@ int main(int argc, char **argv) {
   unsigned long long ck2[8] = {4, 4, 0, 0, 0, 0, 0, 0};
   unsigned long long ck3[8] = {3, 0, 0, 0, 0, 0, 0, 0};
   const char *groups[1] = {"grp"};
-  struct hd5_dataset_spec ds[3];
+  struct hdf5_dataset_spec ds[3];
   int i;
 
   if (argc != 2) {
@@ -82,33 +82,33 @@ int main(int argc, char **argv) {
   memcpy(ds[2].chunk_dims, ck3, sizeof ck3);
 
   adainit();
-  rc = hd5_write_multi_file(argv[1], groups, 1, ds, 3);
-  if (rc != HD5_OK) {
-    fprintf(stderr, "write_multi_file: %s\n", hd5_last_error());
+  rc = hdf5_write_multi_file(argv[1], groups, 1, ds, 3);
+  if (rc != HDF5_OK) {
+    fprintf(stderr, "write_multi_file: %s\n", hdf5_last_error());
     adafinal();
     return 1;
   }
-  rc = hd5_open(argv[1], &h);
-  if (rc != HD5_OK || h <= 0) {
-    fprintf(stderr, "open: %s\n", hd5_last_error());
+  rc = hdf5_open(argv[1], &h);
+  if (rc != HDF5_OK || h <= 0) {
+    fprintf(stderr, "open: %s\n", hdf5_last_error());
     adafinal();
     return 1;
   }
-  rc = hd5_list_names(h, "/", buf, sizeof buf, &count);
-  if (rc != HD5_OK || count != 2) {
-    fprintf(stderr, "root list: %s (count=%d)\n", hd5_last_error(), count);
+  rc = hdf5_list_names(h, "/", buf, sizeof buf, &count);
+  if (rc != HDF5_OK || count != 2) {
+    fprintf(stderr, "root list: %s (count=%d)\n", hdf5_last_error(), count);
     adafinal();
     return 1;
   }
-  rc = hd5_list_names(h, "/grp", buf, sizeof buf, &count);
-  if (rc != HD5_OK || count != 2) {
-    fprintf(stderr, "grp list: %s (count=%d)\n", hd5_last_error(), count);
+  rc = hdf5_list_names(h, "/grp", buf, sizeof buf, &count);
+  if (rc != HDF5_OK || count != 2) {
+    fprintf(stderr, "grp list: %s (count=%d)\n", hdf5_last_error(), count);
     adafinal();
     return 1;
   }
-  rc = hd5_close(h);
-  if (rc != HD5_OK) {
-    fprintf(stderr, "close: %s\n", hd5_last_error());
+  rc = hdf5_close(h);
+  if (rc != HDF5_OK) {
+    fprintf(stderr, "close: %s\n", hdf5_last_error());
     adafinal();
     return 1;
   }

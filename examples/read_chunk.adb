@@ -7,11 +7,11 @@
 with Ada.Command_Line; use Ada.Command_Line;
 with Ada.Text_IO; use Ada.Text_IO;
 with Interfaces; use Interfaces;
-with Hd5_Spot; use Hd5_Spot;
-with Hd5_Spot.Stream_File;
+with Hdf5_Spot; use Hdf5_Spot;
+with Hdf5_Spot.Stream_File;
 
 procedure Read_Chunk is
-   H      : Hd5_Spot.Stream_File.Handle;
+   H      : Hdf5_Spot.Stream_File.Handle;
    Error  : Error_Kind;
    Offset : File_Offset;
    Len    : Natural;
@@ -28,14 +28,14 @@ begin
       Put_Line ("length must be 1 .." & Max_Read_Chunk'Image);
       return;
    end if;
-   Hd5_Spot.Stream_File.Open_Read (Argument (1), H, Error);
+   Hdf5_Spot.Stream_File.Open_Read (Argument (1), H, Error);
    if Error /= None then
       Put_Line ("open failed: " & Error'Image);
       return;
    end if;
-   Hd5_Spot.Stream_File.Read_At (H, Offset, Buf (1 .. Buffer_Index (Len)),
+   Hdf5_Spot.Stream_File.Read_At (H, Offset, Buf (1 .. Buffer_Index (Len)),
      Error);
-   Hd5_Spot.Stream_File.Close (H);
+   Hdf5_Spot.Stream_File.Close (H);
    if Error /= None then
       Put_Line ("read failed: " & Error'Image);
       return;

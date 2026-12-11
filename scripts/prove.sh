@@ -76,7 +76,7 @@ run() {
   out="$ROOT/proof/logs/.run-$label.out"
   (
     ulimit -v "$CAP_KB" 2>/dev/null || true
-    alr exec -- gnatprove -P hd5_spot.gpr "$@" 2>&1
+    alr exec -- gnatprove -P hdf5_spot.gpr "$@" 2>&1
   ) > "$out" 2>&1
   # Capture the status before teeing: in a pipeline the status would
   # be tee's, which is always 0 and would hide a failed proof.

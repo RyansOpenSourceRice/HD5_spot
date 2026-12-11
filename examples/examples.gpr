@@ -4,7 +4,7 @@
 --  examples.gpr - example programs for the read and write subsets
 --  (see SPECIFICATION).
 
-with "../hd5_spot.gpr";
+with "../hdf5_spot.gpr";
 
 project Examples is
 

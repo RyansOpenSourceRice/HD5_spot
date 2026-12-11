@@ -1,7 +1,16 @@
-# DESIGN — hd5_spot v0.13.0
+# DESIGN — hdf5_spot v0.14.0
 
 Audience: the next maintainer re-deriving the architecture. `SPECIFICATION.md`
 is the contract; this file is the reasoning. `ROADMAP.md` is the direction.
+
+## Naming (v0.14.0)
+
+v0.14.0 is a naming release, not an architecture change. The crate,
+Ada package, GPR, source files, C header, C functions, and C error
+constants all use the HDF5 prefix now. Reader and writer behavior, the
+SPARK layering, and the proof obligations are unchanged; the rename
+exists so the project name matches the file format it implements. The
+Ada package is `Hdf5_Spot` and the C entry points are `hdf5_*`.
 
 ## Why streaming-first
 
@@ -15,7 +24,7 @@ offset arithmetic guarded against 64-bit wrap in the SPARK contracts.
 
 ## Why the SPARK boundary sits where it does
 
-- `Hd5_Spot`, `Superblock`, `Dataset`, `Object_Header`, `Links`,
+- `Hdf5_Spot`, `Superblock`, `Dataset`, `Object_Header`, `Links`,
   `Fixed_Array`, `Symbol`, `Attributes`, `Writer`: `SPARK_Mode => On`.
   Pure buffer math, provable at Silver today, higher levels later.
 - `Stream_File`: `SPARK_Mode => Off`. It wraps `Ada.Streams.Stream_IO`,
@@ -159,7 +168,7 @@ Three format facts only the oracle could have taught:
   real reader aligns advances and parses both conventions.
 
 The value buffer is caller-owned and capped at 1 MiB in the C call
-(`HD5_NO_SPACE` above it); true streaming writes with no cap are
+(`HDF5_NO_SPACE` above it); true streaming writes with no cap are
 future work. Unsigned integers reuse the fixed-point layout with a
 clear order byte — bytes exact, display class signed — rather than
 growing a second encoding path before any reader needs it.
@@ -280,7 +289,7 @@ engine RSS 1.2 GiB.
 HDF5 treats chunking as a dataset-creation property (h5py `chunks=`,
 libhdf5 `H5Pset_chunk`) and the filter pipeline as a separate
 property/message. v0.9.0 therefore extends `Dataset_In` and
-`struct hd5_dataset_spec` with `chunk_rank`/`chunk_dims` instead of
+`struct hdf5_dataset_spec` with `chunk_rank`/`chunk_dims` instead of
 adding a create call, and implements the chunk layout and index
 before any filter encoder. Readers already accept other writers'
 shuffle/deflate chunks; writing them is a later milestone, not a
@@ -319,7 +328,7 @@ need about 46 KiB of nodes alone. Everything else — address
 assignment, drift checks, the 1 MiB per-value cap — is the v0.7.0
 machinery unchanged.
 
-One C-ABI consequence: `struct hd5_dataset_spec` grew at the end, so
+One C-ABI consequence: `struct hdf5_dataset_spec` grew at the end, so
 callers must zero-initialise it (a zero `chunk_rank` means
 contiguous). Our own C tests gained the missing `memset`, and a
 nonzero invalid rank is refused rather than guessed.
@@ -338,7 +347,7 @@ by the same `ulimit -v` that protects the machine.
 ## Why filtered chunk writes reuse the reader's measured form (v0.10.0)
 
 The filter pipeline is a separate dataset-creation property, so
-v0.10.0 extends `Dataset_In`/`struct hd5_dataset_spec` with
+v0.10.0 extends `Dataset_In`/`struct hdf5_dataset_spec` with
 `chunk_filter`/`chunk_level` rather than adding a create call. The
 on-disk shape was decoded from an h5py `shuffle+gzip` fixture, not
 guessed: message `0x000B` **version 1**, `ver, nfilters, 6 reserved`
@@ -490,9 +499,9 @@ Caps stay fixed: chunk 0 plus continuations at most 4 KiB, at most
 entries, 1 MiB logical chunks, and 1 KiB message bodies. The Fixed
 Array is accepted only unpaged; a larger array needs data-block pages
 and is a later milestone. A cold gate after v0.11.0: flow 388
-checks, Silver 2,669 checks, zero unproved, HD5-toolchain peak RSS
+checks, Silver 2,669 checks, zero unproved, HDF5-toolchain peak RSS
 2.2 GiB (hard 6 GiB cap; the script's own sampler also counted a
-concurrent unrelated proof job, so the HD5-only figure is reported).
+concurrent unrelated proof job, so the HDF5-only figure is reported).
 
 ## Dense storage: measured facts and layering (v0.12.0)
 
@@ -531,8 +540,8 @@ reference output was measured with h5py 3.16 / HDF5 2.0 and
   nested indirect block at row 9 (base 524,288, seven rows, block
   size 131,072), which the reader follows.
 
-Layering keeps the proof bounded: `Hd5_Spot.V2_Btree` and
-`Hd5_Spot.Fractal_Heap` are pure SPARK-On parsers; `Hd5_Spot.Dense`
+Layering keeps the proof bounded: `Hdf5_Spot.V2_Btree` and
+`Hdf5_Spot.Fractal_Heap` are pure SPARK-On parsers; `Hdf5_Spot.Dense`
 is the SPARK-Off cursor that reads nodes/blocks and resolves heap
 IDs; `Groups` dispatches compact, dense, and symbol-table storage.
 Name lookup computes the Jenkins hash, descends the type-5/type-8
@@ -546,7 +555,7 @@ Scale is exercised by the E2E oracle: 30,000 links (depth-3 name
 index), 20,000 links with a nested indirect heap, 1,001 dense
 attributes, and a 100 KB huge attribute object. The C API lists
 30,000 names and 1,001 attributes through `e2e_c_dense`, checking
-both `HD5_NO_SPACE` with the exact total and a full successful
+both `HDF5_NO_SPACE` with the exact total and a full successful
 listing.
 
 A cold gate after v0.12.0: flow 521 checks, Silver 3,248 checks,
@@ -623,7 +632,7 @@ and this bounded gate.
 
 The file format is the contract: `tests/compat.sh` writes one
 canonical tree (root i32, nested i32, nested f64) from three
-producers (Ada `write_multi`, C `hd5_write_multi_file`, h5py with
+producers (Ada `write_multi`, C `hdf5_write_multi_file`, h5py with
 `libver='earliest'`) and reads every dataset with three readers
 (our `read_dataset`, `h5dump -b`, `h5py`), plus `h5ls -r` tree
 comparison. Ada and C share the SPARK planner, so their files are
@@ -642,8 +651,8 @@ map keeps one logical size plus per-entry stored sizes (stored in
 unfiltered maps keep the equality rule. Overlap is checked on
 stored regions since compressed sizes vary.
 
-Decompression is not parsing: `Hd5_Spot.Filters` (SPARK Off) binds
-`src/c_shim/hd5_filters.c` (`uncompress` from zlib, out-of-place
+Decompression is not parsing: `Hdf5_Spot.Filters` (SPARK Off) binds
+`src/c_shim/hdf5_filters.c` (`uncompress` from zlib, out-of-place
 byte unshuffle). The caller (`read_dataset`) reads each stored
 chunk exactly, inflates then unshuffles into a 1 MiB buffer, and
 emits the row slice — the same order defense as the unfiltered
@@ -670,7 +679,7 @@ gracefully when absent locally.
 - Whole-file reads with `mmap`-style access: simpler parsers, but caps
   the library below its stated scale goal from day one.
 - Mirroring the `H5F/H5D/H5S` API surface: familiarity at the cost of a
-  large, unprovable contract; the small `hd5_*` surface stays provable.
+  large, unprovable contract; the small `hdf5_*` surface stays provable.
 
 ## References
 

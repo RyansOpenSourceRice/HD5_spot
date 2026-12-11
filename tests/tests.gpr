@@ -3,7 +3,7 @@
 --
 --  tests.gpr - AUnit suites (Superblock, Streaming) + text runner.
 
-with "../hd5_spot.gpr";
+with "../hdf5_spot.gpr";
 with "aunit";
 
 project Tests is

@@ -2,7 +2,7 @@
 
 ## Supported
 
-`hd5_spot` 0.1.x receives security fixes. The realistic target as a solo
+`hdf5_spot` 0.14.x receives security fixes. The realistic target as a solo
 maintainer is a fix within 1 month of disclosure; the hard ceiling is
 100 days. Exceeding the ceiling is treated as a breach of this policy.
 
