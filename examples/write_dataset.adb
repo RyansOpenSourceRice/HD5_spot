@@ -11,9 +11,9 @@
 with Ada.Command_Line; use Ada.Command_Line;
 with Ada.Text_IO; use Ada.Text_IO;
 with Interfaces; use Interfaces;
-with Hd5_Spot; use Hd5_Spot;
-with Hd5_Spot.Dataset; use Hd5_Spot.Dataset;
-with Hd5_Spot.Groups;
+with Hdf5_Spot; use Hdf5_Spot;
+with Hdf5_Spot.Dataset; use Hdf5_Spot.Dataset;
+with Hdf5_Spot.Groups;
 
 procedure Write_Dataset is
    Error : Error_Kind;
@@ -66,7 +66,7 @@ begin
            Unsigned_8 ((Shift_Right (I, 8 * B)) and 16#FF#);
       end loop;
    end loop;
-   Hd5_Spot.Groups.Create_Dataset_File
+   Hdf5_Spot.Groups.Create_Dataset_File
      (Argument (1), Argument (2), Rank, Dims,
       Class_Fixed_Point, 16#08#, Size,
       Data (1 .. Buffer_Index (Len)), Error);

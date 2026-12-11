@@ -13,16 +13,16 @@ with Ada.Command_Line; use Ada.Command_Line;
 with Ada.Text_IO; use Ada.Text_IO;
 with Interfaces; use Interfaces;
 with System;
-with Hd5_Spot; use Hd5_Spot;
-with Hd5_Spot.Dataset; use Hd5_Spot.Dataset;
-with Hd5_Spot.Groups;
-with Hd5_Spot.Writer;
+with Hdf5_Spot; use Hdf5_Spot;
+with Hdf5_Spot.Dataset; use Hdf5_Spot.Dataset;
+with Hdf5_Spot.Groups;
+with Hdf5_Spot.Writer;
 
 procedure Write_Attrs is
    Error : Error_Kind;
-   Groups : Hd5_Spot.Groups.Group_Name_Array;
-   Data : Hd5_Spot.Groups.Dataset_Spec_Array;
-   Attrs : Hd5_Spot.Groups.Attr_Spec_Array;
+   Groups : Hdf5_Spot.Groups.Group_Name_Array;
+   Data : Hdf5_Spot.Groups.Dataset_Spec_Array;
+   Attrs : Hdf5_Spot.Groups.Attr_Spec_Array;
    Values : Byte_Buffer (1 .. 16) := [others => 0];
 begin
    if Argument_Count /= 1 then
@@ -42,7 +42,7 @@ begin
          Dims => [others => 0], D_Class => 0, D_Flags => 0,
          D_Size => 0, Data_Addr => System.Null_Address, Data_Len => 0,
          Chunk_Rank => 0, Chunk_Dims => [others => 0],
-         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Filter => Hdf5_Spot.Writer.Filter_None,
          Chunk_Level => 0);
    end loop;
    for I in 1 .. 4 loop
@@ -56,7 +56,7 @@ begin
       D_Class => Class_Fixed_Point, D_Flags => 16#08#, D_Size => 4,
       Data_Addr => Values'Address, Data_Len => 16,
        Chunk_Rank => 0, Chunk_Dims => [others => 0],
-         Chunk_Filter => Hd5_Spot.Writer.Filter_None,
+         Chunk_Filter => Hdf5_Spot.Writer.Filter_None,
          Chunk_Level => 0);
 
    --  Root attribute: int32 7.
@@ -86,7 +86,7 @@ begin
          Data => [others => 0]);
    end loop;
 
-   Hd5_Spot.Groups.Create_Multi_File
+   Hdf5_Spot.Groups.Create_Multi_File
      (Argument (1), 1, Groups, 1, Data, 3, Attrs, Error);
    if Error /= None then
       Put_Line (Standard_Error, "write_attrs failed: " & Error'Image);

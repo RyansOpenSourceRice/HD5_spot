@@ -1,0 +1,70 @@
+--  Copyright 2026 Ryan
+--  SPDX-License-Identifier: Apache-2.0
+--
+--  hdf5_spot.gpr - GNAT project for the Hdf5_Spot library.
+--  Target: platform-agnostic Ada 2022 (Linux x86_64 baseline);
+--  GNAT FSF 16 / GNAT Pro 26 family.
+
+project Hdf5_Spot is
+
+   for Library_Name use "hdf5_spot";
+   for Library_Kind use "static";
+   for Library_Version use Project'Library_Name & ".so.0.1.0";
+   for Source_Dirs use ("src", "src/c_shim");
+   for Languages use ("Ada", "C");
+   for Object_Dir use "obj";
+   for Library_Dir use "lib";
+   for Create_Missing_Dirs use "True";
+
+   package Naming is
+      for Spec_Suffix ("Ada") use ".ads";
+      for Body_Suffix ("Ada") use ".adb";
+      for Spec_Suffix ("C") use ".h";
+      for Body_Suffix ("C") use ".c";
+   end Naming;
+
+   package Compiler is
+      for Default_Switches ("Ada") use
+        ("-gnat2022",
+         "-gnatwa",
+         "-gnatVa",
+         "-gnata",
+         "-gnato",
+         "-O2");
+      for Default_Switches ("C") use ("-O2", "-Wall");
+   end Compiler;
+
+   package Linker is
+      for Default_Switches ("Ada") use ("-lz");
+   end Linker;
+
+   package Prove is
+      --  Bounded prover budget: an unbounded run once let a single
+      --  engine grow to ~15 GiB and take the machine down. Steps,
+      --  counterexample steps, time, and memory are all capped, so a
+      --  hard check fails as unproved instead of exhausting RAM.
+      --
+      --  No loop unrolling: static 8-iteration loops (groups,
+      --  datasets, links) were unrolled into 16-way path splits,
+      --  turning every index check into sixteen prover goals and
+      --  making the multi-file planner take ~14 minutes per
+      --  subprogram. With unrolling off the same checks prove in
+      --  seconds; loops that need facts carry explicit invariants.
+      --  Rationale in DESIGN.md.
+      for Proof_Switches ("Ada") use
+        ("--mode=silver",
+         "--level=2",
+         "--checks-as-errors=on",
+         "--warnings=continue",
+         "--steps=20000",
+         "--ce-steps=1000",
+         "--timeout=10",
+         "--memlimit=2000",
+         "--no-loop-unrolling");
+   end Prove;
+
+   package Binder is
+      for Default_Switches ("Ada") use ("-Es");
+   end Binder;
+
+end Hdf5_Spot;

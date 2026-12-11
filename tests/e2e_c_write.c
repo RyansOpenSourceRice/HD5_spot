@@ -4,14 +4,14 @@
  * C write test: create a file with one contiguous int32 dataset
  * through the public ABI, then read it straight back through the
  * same ABI. Byte comparison against h5dump happens in e2e_oracle.sh;
- * here only the round trip through hd5_* must hold.
+ * here only the round trip through hdf5_* must hold.
  *
  * NOTE (static linking): see e2e_c_smoke.c for the adainit note.
  */
 
 #include <stdio.h>
 #include <string.h>
-#include "hd5_spot.h"
+#include "hdf5_spot.h"
 
 extern void adainit(void);
 extern void adafinal(void);
@@ -38,27 +38,27 @@ int main(int argc, char **argv) {
     data[4 * i + 3] = 0;
   }
   adainit();
-  rc = hd5_write_dataset_file(argv[1], "wdata", 2, dims, 0, 4,
+  rc = hdf5_write_dataset_file(argv[1], "wdata", 2, dims, 0, 4,
                               data, sizeof data);
-  if (rc != HD5_OK) {
-    fprintf(stderr, "write: %s\n", hd5_last_error());
+  if (rc != HDF5_OK) {
+    fprintf(stderr, "write: %s\n", hdf5_last_error());
     adafinal();
     return 1;
   }
-  rc = hd5_open(argv[1], &h);
-  if (rc != HD5_OK || h <= 0) {
-    fprintf(stderr, "open: %s\n", hd5_last_error());
+  rc = hdf5_open(argv[1], &h);
+  if (rc != HDF5_OK || h <= 0) {
+    fprintf(stderr, "open: %s\n", hdf5_last_error());
     adafinal();
     return 1;
   }
-  rc = hd5_list_names(h, "/", buf, sizeof buf, &count);
-  if (rc != HD5_OK || count != 1 || strcmp(buf, "wdata") != 0) {
-    fprintf(stderr, "list: %s (count=%d)\n", hd5_last_error(), count);
+  rc = hdf5_list_names(h, "/", buf, sizeof buf, &count);
+  if (rc != HDF5_OK || count != 1 || strcmp(buf, "wdata") != 0) {
+    fprintf(stderr, "list: %s (count=%d)\n", hdf5_last_error(), count);
     adafinal();
     return 1;
   }
-  rc = hd5_attr_size(h, "/", "nope", &size);
-  if (rc != HD5_NOT_FOUND) {
+  rc = hdf5_attr_size(h, "/", "nope", &size);
+  if (rc != HDF5_NOT_FOUND) {
     fprintf(stderr, "fresh file has no attrs: rc=%d\n", rc);
     adafinal();
     return 1;
@@ -66,15 +66,15 @@ int main(int argc, char **argv) {
   /* Data address for this exact layout (sb 48 + root hdr 40 +
    * b-tree 544 + snod 328 + heap 32 + heap seg 32 + dset hdr 104):
    * pinning it checks the planner, not just the bytes. */
-  rc = hd5_read_at(h, 1128, back, sizeof back);
-  if (rc != HD5_OK || memcmp(back, data, sizeof data) != 0) {
-    fprintf(stderr, "read back: %s\n", hd5_last_error());
+  rc = hdf5_read_at(h, 1128, back, sizeof back);
+  if (rc != HDF5_OK || memcmp(back, data, sizeof data) != 0) {
+    fprintf(stderr, "read back: %s\n", hdf5_last_error());
     adafinal();
     return 1;
   }
-  rc = hd5_close(h);
-  if (rc != HD5_OK) {
-    fprintf(stderr, "close: %s\n", hd5_last_error());
+  rc = hdf5_close(h);
+  if (rc != HDF5_OK) {
+    fprintf(stderr, "close: %s\n", hdf5_last_error());
     adafinal();
     return 1;
   }

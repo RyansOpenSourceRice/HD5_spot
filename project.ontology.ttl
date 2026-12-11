@@ -1,4 +1,4 @@
-@prefix pref: <https://github.com/RyansOpenSourceRice/HD5_spot/onto#> .
+@prefix pref: <https://github.com/RyansOpenSourceRice/HDF5_spot/onto#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
@@ -6,12 +6,12 @@
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
 pref: a owl:Ontology ;
-    rdfs:label "HD5_spot project ontology" ;
+    rdfs:label "HDF5_spot project ontology" ;
     owl:versionInfo "0.1.0" .
 
 pref:Project a owl:Class ;
     skos:prefLabel "Project" ;
-    skos:definition "The HD5_spot library itself."^^xsd:string .
+    skos:definition "The HDF5_spot library itself."^^xsd:string .
 
 pref:Component a owl:Class ;
     skos:prefLabel "Component" ;
@@ -25,8 +25,8 @@ pref:Decision a owl:Class ;
     skos:prefLabel "Decision" ;
     skos:definition "A design decision. DESIGN.md is generated from these nodes."^^xsd:string .
 
-pref:HD5_Spot a pref:Project ;
-    rdfs:label "HD5_spot" ;
+pref:HDF5_Spot a pref:Project ;
+    rdfs:label "HDF5_spot" ;
     pref:status "in-development" .
 
 pref:Superblock a pref:Component ;
@@ -126,7 +126,15 @@ pref:M_V130 a pref:Milestone ;
     pref:status "complete" .
 
 pref:M_V140 a pref:Milestone ;
-    rdfs:label "v0.14.0 compact datasets, shared messages, old-style group streaming, writer scale-up" ;
+    rdfs:label "v0.14.0 naming release: HD5 to HDF5 project, package, crate, and C ABI rename" ;
+    pref:status "complete" .
+
+pref:M_V150 a pref:Milestone ;
+    rdfs:label "v0.15.0 read parity: compact datasets, committed datatype/dataspace, unbounded old-style groups" ;
+    pref:status "not-started" .
+
+pref:M_V160 a pref:Milestone ;
+    rdfs:label "v0.16.0 writer scale-up: partial edges, multi-leaf chunk B-tree, streaming chunk values" ;
     pref:status "not-started" .
 
 pref:D_StreamingFirst a pref:Decision ;

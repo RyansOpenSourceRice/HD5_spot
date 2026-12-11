@@ -12,11 +12,11 @@ with AUnit.Assertions; use AUnit.Assertions;
 with AUnit.Test_Fixtures;
 with AUnit.Test_Suites; use AUnit.Test_Suites;
 with Interfaces; use Interfaces;
-with Hd5_Spot; use Hd5_Spot;
-with Hd5_Spot.V2_Btree;
-with Hd5_Spot.Fractal_Heap;
-with Hd5_Spot.Links;
-with Hd5_Spot.Attributes;
+with Hdf5_Spot; use Hdf5_Spot;
+with Hdf5_Spot.V2_Btree;
+with Hdf5_Spot.Fractal_Heap;
+with Hdf5_Spot.Links;
+with Hdf5_Spot.Attributes;
 
 package Dense_Cases is
 

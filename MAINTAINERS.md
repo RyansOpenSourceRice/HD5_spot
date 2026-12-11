@@ -8,7 +8,7 @@
 
 ## Scope
 
-`HD5_spot` is a pure-Ada HDF5 reader/writer with a C API, built to SPARK
+`HDF5_spot` is a pure-Ada HDF5 reader/writer with a C API, built to SPARK
 assurance starting at Silver. Phase 1 is subset read-only with streaming
 I/O; the roadmap carries it toward a full reader/writer.
 
@@ -16,8 +16,8 @@ I/O; the roadmap carries it toward a full reader/writer.
 
 - Reads HDF5 superblocks (v0/v2/v3) and locates contiguous LE
   integer/float datasets through a streaming, caller-chunked API.
-- Exposes a stable C ABI (`hd5_open`, `hd5_close`, `hd5_read_at`,
-  `hd5_superblock`, `hd5_last_error`) with error codes, never exceptions.
+- Exposes a stable C ABI (`hdf5_open`, `hdf5_close`, `hdf5_read_at`,
+  `hdf5_superblock`, `hdf5_last_error`) with error codes, never exceptions.
 - Proves absence of run-time errors with GNATprove Silver from day one;
   raises the assurance bar in later milestones.
 

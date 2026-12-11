@@ -4,7 +4,7 @@
 --  c_smoke.gpr - builds the C smoke tests against the Ada library.
 --  The C mains call the binder-generated adainit/adafinal.
 
-with "../hd5_spot.gpr";
+with "../hdf5_spot.gpr";
 
 project C_Smoke is
 

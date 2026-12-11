@@ -4,7 +4,7 @@ Silver is the starting point, not the end state. Tests ship from day one.
 Each entry below moves the contract in `SPECIFICATION.md` and records the
 delta in `CHANGELOG.md` in the same change.
 
-## Works today (v0.13.0)
+## Works today (v0.14.0)
 
 - Superblock parse: versions 0/2/3, sizes of offsets/lengths 2/4/8.
   Superblock v2 write with Jenkins checksum.
@@ -18,7 +18,7 @@ delta in `CHANGELOG.md` in the same change.
   Chunk and unpaged Fixed Array). Shuffle/deflate chunk filters via
   the C `zlib` shim (pipeline v1 and v2, mask zero, 1 MiB logical
   chunk cap), dataset locate with a validated chunk map plus stored
-  sizes. Chunked reads stream through `Hd5_Spot.Chunks` with no
+  sizes. Chunked reads stream through `Hdf5_Spot.Chunks` with no
   chunk-count cap, any v1 B-tree depth, partial-edge chunks, sparse
   holes with fill values, and unfiltered chunks above 1 MiB copied in
   bounded segments.
@@ -59,10 +59,10 @@ delta in `CHANGELOG.md` in the same change.
   1 MiB incompressible fixture crossing the stored-size cap.
 - Streaming element reads, `read_dataset` and `read_attr` to stdout,
   `write_dataset` to new files.
-- C API: `hd5_open`, `hd5_close`, `hd5_read_at`, `hd5_superblock`,
-  `hd5_last_error`, `hd5_list_names`, `hd5_list_attrs`,
-  `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`,
-  `hd5_write_multi_file` (+ `include/hd5_spot.h`).
+- C API: `hdf5_open`, `hdf5_close`, `hdf5_read_at`, `hdf5_superblock`,
+  `hdf5_last_error`, `hdf5_list_names`, `hdf5_list_attrs`,
+  `hdf5_attr_size`, `hdf5_read_attr`, `hdf5_write_dataset_file`,
+  `hdf5_write_multi_file` (+ `include/hdf5_spot.h`).
 - AUnit suites (88 routines) via `alr test`; E2E oracle
   (`tests/e2e_oracle.sh`, 110 checks) green against `h5import` +
   `h5py` fixtures, our own written files, chunked/filtered fixtures,
@@ -130,7 +130,7 @@ with its own oracle fixtures:
   references, currently `Unsupported`. Fixtures: h5py committed
   types and shared attribute descriptions.
 
-## Phases (v0.13.0 complete)
+## Phases (v0.14.0 complete)
 
 - v0.5.0: write path (v2 superblock + one contiguous dataset per
   file), layout planner, three structural lessons (K-sized nodes,
@@ -169,9 +169,17 @@ with its own oracle fixtures:
   cap, v1 B-tree any depth, Implicit, paged/unpaged Fixed Array,
   Extensible Array (secondary/paged blocks), v2 B-tree types 10/11,
   partial edges, sparse fill values, >1 MiB unfiltered streaming.
-- v0.14.0: compact datasets, shared messages, old-style group
-  streaming above 256 links, and writer multi-leaf/partial-edge/
-  streaming chunked writes.
+- v0.14.0: naming release — project, Ada package, Alire crate, GPR,
+  source files, C header, C functions, and C error constants renamed
+  from `HD5` to `HDF5`. No behavioral change; the pre-1.0 C ABI break
+  is documented in `CHANGELOG.md`.
+- v0.15.0: read parity — compact datasets, committed
+  datatype/dataspace references, and old-style group streaming above
+  256 links.
+- v0.16.0: writer scale-up — partial-edge chunks, multi-leaf/deep v1
+  chunk B-tree, streaming chunk values, larger bounded metadata.
+- v0.17.0: streamed write metadata for unbounded chunk counts and
+  dense/fractal-heap writes.
 - v1.0.0: stabilized C ABI, proof level above Silver on the parsing core,
   500 TiB streaming soak tests.
 

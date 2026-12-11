@@ -4,13 +4,13 @@
 with AUnit.Test_Caller;
 with AUnit.Assertions; use AUnit.Assertions;
 with Interfaces; use Interfaces;
-with Hd5_Spot; use Hd5_Spot;
-with Hd5_Spot.Dataset; use Hd5_Spot.Dataset;
-with Hd5_Spot.V1_Chunk_Tree;
-with Hd5_Spot.V2_Btree;
-with Hd5_Spot.Fixed_Array;
-with Hd5_Spot.Extensible_Array;
-with Hd5_Spot.Chunks;
+with Hdf5_Spot; use Hdf5_Spot;
+with Hdf5_Spot.Dataset; use Hdf5_Spot.Dataset;
+with Hdf5_Spot.V1_Chunk_Tree;
+with Hdf5_Spot.V2_Btree;
+with Hdf5_Spot.Fixed_Array;
+with Hdf5_Spot.Extensible_Array;
+with Hdf5_Spot.Chunks;
 
 package body Chunk_Index_Cases is
 
@@ -56,7 +56,7 @@ package body Chunk_Index_Cases is
       pragma Unreferenced (T);
       Root : Byte_Buffer (1 .. 128) := [others => 0];
       Leaf : Byte_Buffer (1 .. 128) := [others => 0];
-      Hdr  : Hd5_Spot.V1_Chunk_Tree.Header;
+      Hdr  : Hdf5_Spot.V1_Chunk_Tree.Header;
       Raw  : Chunk_Raw;
       O    : Dim_Array;
       Last : Unsigned_64;
@@ -78,10 +78,10 @@ package body Chunk_Index_Cases is
       Put_LE64 (Root, 57, 5000);     --  child
       Put_LE32 (Root, 89, 0);        --  terminator size
 
-      Hd5_Spot.V1_Chunk_Tree.Parse_Header (Root, 1, 8, Hdr, Error);
+      Hdf5_Spot.V1_Chunk_Tree.Parse_Header (Root, 1, 8, Hdr, Error);
       Assert (Error = None, "root header, got " & Error'Image);
       Assert (Hdr.Level = 1 and then Hdr.Used = 1, "one internal entry");
-      Hd5_Spot.V1_Chunk_Tree.Decode_Entry
+      Hdf5_Spot.V1_Chunk_Tree.Decode_Entry
         (Root, 1, 8, 2, 0, Hdr, Raw, O, Last, Error);
       Assert (Error = None, "root entry");
       Assert (Raw.Addr = 5000, "child pointer");
@@ -99,9 +99,9 @@ package body Chunk_Index_Cases is
       Put_LE64 (Leaf, 49, 0);
       Put_LE64 (Leaf, 57, 6000);
       Put_LE32 (Leaf, 89, 0);
-      Hd5_Spot.V1_Chunk_Tree.Parse_Header (Leaf, 1, 8, Hdr, Error);
+      Hdf5_Spot.V1_Chunk_Tree.Parse_Header (Leaf, 1, 8, Hdr, Error);
       Assert (Error = None and then Hdr.Level = 0, "leaf header");
-      Hd5_Spot.V1_Chunk_Tree.Decode_Entry
+      Hdf5_Spot.V1_Chunk_Tree.Decode_Entry
         (Leaf, 1, 8, 2, 0, Hdr, Raw, O, Last, Error);
       Assert (Raw.Addr = 6000 and then O (2) = 4, "leaf origin (0,4)");
    end Test_V1_Multi_Level;
@@ -111,7 +111,7 @@ package body Chunk_Index_Cases is
       H : Byte_Buffer (1 .. 64) := [others => 0];
       B : Byte_Buffer (1 .. 64) := [others => 0];
       E : Byte_Buffer (1 .. 16) := [others => 0];
-      Info : Hd5_Spot.Fixed_Array.Header_Info;
+      Info : Hdf5_Spot.Fixed_Array.Header_Info;
       Raw  : Chunk_Raw;
       Error : Error_Kind;
    begin
@@ -123,9 +123,9 @@ package body Chunk_Index_Cases is
       Put_LE64 (H, 9, 2000);
       Put_LE64 (H, 17, 4096);
       Seal (H, 28);
-      Hd5_Spot.Fixed_Array.Parse_Header (H, 1, 8, 8, Info, Error);
+      Hdf5_Spot.Fixed_Array.Parse_Header (H, 1, 8, 8, Info, Error);
       Assert (Error = None, "FAHD, got " & Error'Image);
-      Assert (Hd5_Spot.Fixed_Array.Paged (Info), "2000 > 1024");
+      Assert (Hdf5_Spot.Fixed_Array.Paged (Info), "2000 > 1024");
 
       B (1 .. 4) := [Character'Pos ('F'), Character'Pos ('A'),
                      Character'Pos ('D'), Character'Pos ('B')];
@@ -133,18 +133,18 @@ package body Chunk_Index_Cases is
       Put_LE64 (B, 7, 447);
       B (15) := 16#C0#;  --  pages 0 and 1 initialized
       Seal (B, 19);
-      Hd5_Spot.Fixed_Array.Parse_Paged_Prefix
+      Hdf5_Spot.Fixed_Array.Parse_Paged_Prefix
         (B (1 .. 19), 1, 8, Info, 447, Error);
       Assert (Error = None, "FADB prefix, got " & Error'Image);
-      Assert (Hd5_Spot.Fixed_Array.Page_Initialized (B, 1, 8, 0),
+      Assert (Hdf5_Spot.Fixed_Array.Page_Initialized (B, 1, 8, 0),
         "page 0 initialized");
-      Assert (Hd5_Spot.Fixed_Array.Page_Initialized (B, 1, 8, 1),
+      Assert (Hdf5_Spot.Fixed_Array.Page_Initialized (B, 1, 8, 1),
         "page 1 initialized");
-      Assert (not Hd5_Spot.Fixed_Array.Page_Initialized (B, 1, 8, 2),
+      Assert (not Hdf5_Spot.Fixed_Array.Page_Initialized (B, 1, 8, 2),
         "page 2 not initialized");
 
       Put_LE64 (E, 1, 524_404);
-      Hd5_Spot.Fixed_Array.Parse_Entry (E, 1, 8, 0, False, Raw, Error);
+      Hdf5_Spot.Fixed_Array.Parse_Entry (E, 1, 8, 0, False, Raw, Error);
       Assert (Error = None and then Raw.Addr = 524_404, "page entry address");
    end Test_Fixed_Array_Paged;
 
@@ -169,16 +169,16 @@ package body Chunk_Index_Cases is
    procedure Test_Extensible_Header (T : in out Case_T) is
       pragma Unreferenced (T);
       H : Byte_Buffer (1 .. 72);
-      Info : Hd5_Spot.Extensible_Array.Header_Info;
+      Info : Hdf5_Spot.Extensible_Array.Header_Info;
       Error : Error_Kind;
    begin
       Make_Ea_Header (H);
-      Hd5_Spot.Extensible_Array.Parse_Header (H, 1, 8, 8, Info, Error);
+      Hdf5_Spot.Extensible_Array.Parse_Header (H, 1, 8, 8, Info, Error);
       Assert (Error = None, "EAHD, got " & Error'Image);
       Assert (Info.Idx_Blk_Elmts = 4, "4 index-block elements");
       Assert (Info.Data_Blk_Min_Elmts = 16, "16 minimum data elements");
       Assert (Info.Sup_Blk_Min_Data_Ptrs = 4, "4 super-block pointers");
-      Assert (Hd5_Spot.Extensible_Array.Block_Offset_Bytes (32) = 4,
+      Assert (Hdf5_Spot.Extensible_Array.Block_Offset_Bytes (32) = 4,
         "32-bit max elements use a 4-byte block offset");
    end Test_Extensible_Header;
 
@@ -189,12 +189,12 @@ package body Chunk_Index_Cases is
       Error : Error_Kind;
    begin
       Put_LE64 (B, 1, 2048);
-      Hd5_Spot.Extensible_Array.Parse_Entry
+      Hdf5_Spot.Extensible_Array.Parse_Entry
         (B, 1, 8, 8, False, Raw, Error);
       Assert (Error = None and then Raw.Addr = 2048, "EA unfiltered entry");
       Put_LE64 (B, 1, 4096);
       Put_LE64 (B, 9, 17);
-      Hd5_Spot.Extensible_Array.Parse_Entry
+      Hdf5_Spot.Extensible_Array.Parse_Entry
         (B, 1, 8, 20, True, Raw, Error);
       Assert (Error = None and then Raw.Addr = 4096
         and then Raw.Stored_Size = 17, "EA filtered entry");
@@ -203,7 +203,7 @@ package body Chunk_Index_Cases is
    procedure Test_Bt2_Chunk_Record (T : in out Case_T) is
       pragma Unreferenced (T);
       B : Byte_Buffer (1 .. 64) := [others => 0];
-      Hdr : Hd5_Spot.V2_Btree.Header :=
+      Hdr : Hdf5_Spot.V2_Btree.Header :=
         (Btype => 10, Node_Size => 512, Rec_Size => 24, Depth => 0,
          Root => 0, Root_NRec => 0, Total => 1);
       O   : Dim_Array;
@@ -213,7 +213,7 @@ package body Chunk_Index_Cases is
       Put_LE64 (B, 1, 2048);
       Put_LE64 (B, 9, 0);
       Put_LE64 (B, 17, 1);
-      Hd5_Spot.V2_Btree.Chunk_Record
+      Hdf5_Spot.V2_Btree.Chunk_Record
         (B, 1, Hdr, 2, 8, False, O, Raw, Error);
       Assert (Error = None, "chunk record, got " & Error'Image);
       Assert (Raw.Addr = 2048, "record address first");
@@ -236,14 +236,14 @@ package body Chunk_Index_Cases is
          Index_Page_Bits => 0, Chunk_Count => 2, Chunk_Bytes => 20,
          Single_Stored => 0, Layout_Version => 4,
          Fill => Default_Fill);
-      Cur : Hd5_Spot.Chunks.Cursor;
+      Cur : Hdf5_Spot.Chunks.Cursor;
       Ent : Chunk_Entry;
       Def : Boolean;
       Error : Error_Kind;
    begin
-      Hd5_Spot.Chunks.Open (1, View, 8, 8, Cur, Error);
+      Hdf5_Spot.Chunks.Open (1, View, 8, 8, Cur, Error);
       Assert (Error = None, "implicit cursor, got " & Error'Image);
-      Hd5_Spot.Chunks.Find_Chunk (Cur, 1, Ent, Def, Error);
+      Hdf5_Spot.Chunks.Find_Chunk (Cur, 1, Ent, Def, Error);
       Assert (Error = None and then Def, "implicit chunk 1");
       Assert (Ent.Addr = 1020, "implicit address 1000+20");
       Assert (Ent.Origin (1) = 5 and then Ent.Logical_Bytes = 20,

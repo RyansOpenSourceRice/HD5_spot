@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "hd5_spot.h"
+#include "hdf5_spot.h"
 
 extern void adainit(void);
 extern void adafinal(void);
@@ -29,26 +29,26 @@ static int check(int h, const char *path, int expected, int attrs) {
   }
 
   if (attrs) {
-    rc = hd5_list_attrs(h, path, small, sizeof small, &count);
+    rc = hdf5_list_attrs(h, path, small, sizeof small, &count);
   } else {
-    rc = hd5_list_names(h, path, small, sizeof small, &count);
+    rc = hdf5_list_names(h, path, small, sizeof small, &count);
   }
-  if (rc != HD5_NO_SPACE || count != expected) {
+  if (rc != HDF5_NO_SPACE || count != expected) {
     fprintf(stderr, "short %s: rc=%d count=%d want=%d (%s)\n",
-            attrs ? "attrs" : "names", rc, count, expected, hd5_last_error());
+            attrs ? "attrs" : "names", rc, count, expected, hdf5_last_error());
     free(big);
     return 1;
   }
 
   count = -1;
   if (attrs) {
-    rc = hd5_list_attrs(h, path, big, cap, &count);
+    rc = hdf5_list_attrs(h, path, big, cap, &count);
   } else {
-    rc = hd5_list_names(h, path, big, cap, &count);
+    rc = hdf5_list_names(h, path, big, cap, &count);
   }
-  if (rc != HD5_OK || count != expected) {
+  if (rc != HDF5_OK || count != expected) {
     fprintf(stderr, "full %s: rc=%d count=%d want=%d (%s)\n",
-            attrs ? "attrs" : "names", rc, count, expected, hd5_last_error());
+            attrs ? "attrs" : "names", rc, count, expected, hdf5_last_error());
     free(big);
     return 1;
   }
@@ -87,14 +87,14 @@ int main(int argc, char **argv) {
     return 2;
   }
   adainit();
-  rc = hd5_open(argv[2], &h);
-  if (rc != HD5_OK || h <= 0) {
-    fprintf(stderr, "open: %s\n", hd5_last_error());
+  rc = hdf5_open(argv[2], &h);
+  if (rc != HDF5_OK || h <= 0) {
+    fprintf(stderr, "open: %s\n", hdf5_last_error());
     adafinal();
     return 1;
   }
   rc = check(h, argv[3], atoi(argv[4]), strcmp(argv[1], "attrs") == 0);
-  if (hd5_close(h) != HD5_OK) {
+  if (hdf5_close(h) != HDF5_OK) {
     rc = 1;
   }
   adafinal();

@@ -9,11 +9,11 @@ with Interfaces.C; use Interfaces.C;
 with Interfaces.C.Strings;
 with System;
 use type System.Address;
-with Hd5_Spot; use Hd5_Spot;
-with Hd5_Spot.Dataset; use Hd5_Spot.Dataset;
-with Hd5_Spot.Stream_File;
-with Hd5_Spot.Writer;
-with Hd5_Spot.C_API; use Hd5_Spot.C_API;
+with Hdf5_Spot; use Hdf5_Spot;
+with Hdf5_Spot.Dataset; use Hdf5_Spot.Dataset;
+with Hdf5_Spot.Stream_File;
+with Hdf5_Spot.Writer;
+with Hdf5_Spot.C_API; use Hdf5_Spot.C_API;
 
 package body Streaming_Cases is
 
@@ -184,19 +184,19 @@ package body Streaming_Cases is
       Rc : int;
       Dest : Byte_Buffer (1 .. 16) := [others => 0];
    begin
-      Rc := Hd5_Open (Path_C, H_I'Access);
-      Assert (Rc = HD5_OK and then H_I > 0, "c open");
+      Rc := Hdf5_Open (Path_C, H_I'Access);
+      Assert (Rc = HDF5_OK and then H_I > 0, "c open");
       Free (Path_C);
-      Rc := Hd5_Read_At (H_I, 10, Dest'Address, 16);
-      Assert (Rc = HD5_OK
+      Rc := Hdf5_Read_At (H_I, 10, Dest'Address, 16);
+      Assert (Rc = HDF5_OK
         and then Dest (1) = Unsigned_8 (11 mod 251), "c read");
-      Assert (Hd5_Last_Error /= Null_Ptr, "error text available");
-      Rc := Hd5_Close (H_I);
-      Assert (Rc = HD5_OK, "c close");
-      Rc := Hd5_Read_At (H_I, 0, Dest'Address, 16);
-      Assert (Rc = HD5_NOT_OPEN, "read after close rejected");
-      Rc := Hd5_Read_At (999, 0, System.Null_Address, 16);
-      Assert (Rc = HD5_BAD_HANDLE, "null buffer rejected");
+      Assert (Hdf5_Last_Error /= Null_Ptr, "error text available");
+      Rc := Hdf5_Close (H_I);
+      Assert (Rc = HDF5_OK, "c close");
+      Rc := Hdf5_Read_At (H_I, 0, Dest'Address, 16);
+      Assert (Rc = HDF5_NOT_OPEN, "read after close rejected");
+      Rc := Hdf5_Read_At (999, 0, System.Null_Address, 16);
+      Assert (Rc = HDF5_BAD_HANDLE, "null buffer rejected");
    end Test_C_API;
 
    Loc_Case    : aliased Runner.Test_Case;

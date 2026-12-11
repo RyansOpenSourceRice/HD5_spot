@@ -3,13 +3,13 @@
 
 with AUnit.Test_Caller;
 with Interfaces; use Interfaces;
-with Hd5_Spot; use Hd5_Spot;
-with Hd5_Spot.V2_Btree;
-with Hd5_Spot.Fractal_Heap;
-with Hd5_Spot.Links;
-with Hd5_Spot.Attributes;
-use type Hd5_Spot.Fractal_Heap.Id_Kind;
-use type Hd5_Spot.V2_Btree.Header;
+with Hdf5_Spot; use Hdf5_Spot;
+with Hdf5_Spot.V2_Btree;
+with Hdf5_Spot.Fractal_Heap;
+with Hdf5_Spot.Links;
+with Hdf5_Spot.Attributes;
+use type Hdf5_Spot.Fractal_Heap.Id_Kind;
+use type Hdf5_Spot.V2_Btree.Header;
 
 package body Dense_Cases is
 
@@ -89,17 +89,17 @@ package body Dense_Cases is
    procedure Test_Btree_Layout (T : in out Case_T) is
       pragma Unreferenced (T);
       B  : Byte_Buffer (1 .. 38);
-      H  : Hd5_Spot.V2_Btree.Header;
-      L  : Hd5_Spot.V2_Btree.Layout;
+      H  : Hdf5_Spot.V2_Btree.Header;
+      L  : Hdf5_Spot.V2_Btree.Layout;
       E  : Error_Kind;
    begin
       Put_Bthd (B, 2, 1);
-      Hd5_Spot.V2_Btree.Parse_Header (B, 1, 8, 8, H, E);
+      Hdf5_Spot.V2_Btree.Parse_Header (B, 1, 8, 8, H, E);
       Assert (E = None, "BTHD parses");
       Assert (H.Btype = 5 and then H.Node_Size = 512
               and then H.Rec_Size = 11 and then H.Depth = 2,
               "BTHD fields");
-      Hd5_Spot.V2_Btree.Compute_Layout (H, 8, L, E);
+      Hdf5_Spot.V2_Btree.Compute_Layout (H, 8, L, E);
       Assert (E = None, "layout computes");
       Assert (L.Caps (0) = 45, "leaf capacity 45");
       Assert (L.Caps (1) = 24, "twig capacity 24");
@@ -112,16 +112,16 @@ package body Dense_Cases is
       pragma Unreferenced (T);
       B  : Byte_Buffer (1 .. 38);
       N  : Byte_Buffer (1 .. 512) := [others => 0];
-      H  : Hd5_Spot.V2_Btree.Header;
-      L  : Hd5_Spot.V2_Btree.Layout;
+      H  : Hdf5_Spot.V2_Btree.Header;
+      L  : Hdf5_Spot.V2_Btree.Layout;
       E  : Error_Kind;
       A  : File_Offset;
       CN : Natural;
       CT : Unsigned_64;
    begin
       Put_Bthd (B, 1, 1);
-      Hd5_Spot.V2_Btree.Parse_Header (B, 1, 8, 8, H, E);
-      Hd5_Spot.V2_Btree.Compute_Layout (H, 8, L, E);
+      Hdf5_Spot.V2_Btree.Parse_Header (B, 1, 8, 8, H, E);
+      Hdf5_Spot.V2_Btree.Compute_Layout (H, 8, L, E);
       N (1 .. 4) := [16#42#, 16#54#, 16#49#, 16#4E#]; -- BTIN
       N (5) := 0;
       N (6) := 5;
@@ -133,13 +133,13 @@ package body Dense_Cases is
       Put_U64_LE (N, 27, 16#3000#);
       N (35) := 4;
       Seal (N, 39); -- used = 6 + 11 + 2 * 9 = 35 ... checksum at 36
-      Hd5_Spot.V2_Btree.Check_Node (N, 1, H, L, 1, 1, 8, E);
+      Hdf5_Spot.V2_Btree.Check_Node (N, 1, H, L, 1, 1, 8, E);
       Assert (E = None, "twig node checksum");
-      Hd5_Spot.V2_Btree.Child_Ptr
+      Hdf5_Spot.V2_Btree.Child_Ptr
         (N, 1, H, L, 1, 1, 0, 8, A, CN, CT, E);
       Assert (E = None and then A = 16#2000# and then CN = 3,
               "child 0 pointer");
-      Hd5_Spot.V2_Btree.Child_Ptr
+      Hdf5_Spot.V2_Btree.Child_Ptr
         (N, 1, H, L, 1, 1, 1, 8, A, CN, CT, E);
       Assert (E = None and then A = 16#3000# and then CN = 4,
               "child 1 pointer");
@@ -148,32 +148,32 @@ package body Dense_Cases is
    procedure Test_Heap_Header (T : in out Case_T) is
       pragma Unreferenced (T);
       B : Byte_Buffer (1 .. 146);
-      H : Hd5_Spot.Fractal_Heap.Header;
+      H : Hdf5_Spot.Fractal_Heap.Header;
       E : Error_Kind;
    begin
       Put_Frhp (B, 7);
-      Hd5_Spot.Fractal_Heap.Parse_Header (B, 1, 8, 8, H, E);
+      Hdf5_Spot.Fractal_Heap.Parse_Header (B, 1, 8, 8, H, E);
       Assert (E = None, "FRHP parses");
       Assert (H.Id_Len = 7 and then H.Width = 4
               and then H.Start_Size = 512
               and then H.Max_Direct = 65536
               and then H.Max_Bits = 32 and then H.Root_Rows = 8,
               "FRHP fields");
-      Assert (Hd5_Spot.Fractal_Heap.Offset_Width (H) = 4,
+      Assert (Hdf5_Spot.Fractal_Heap.Offset_Width (H) = 4,
               "offset width");
-      Assert (Hd5_Spot.Fractal_Heap.Direct_Header_Bytes (H, 8) = 21,
+      Assert (Hdf5_Spot.Fractal_Heap.Direct_Header_Bytes (H, 8) = 21,
               "direct header bytes");
-      Assert (Hd5_Spot.Fractal_Heap.Max_Direct_Rows (H) = 9,
+      Assert (Hdf5_Spot.Fractal_Heap.Max_Direct_Rows (H) = 9,
               "max direct rows");
    end Test_Heap_Header;
 
    procedure Test_Heap_Ids (T : in out Case_T) is
       pragma Unreferenced (T);
       HB : Byte_Buffer (1 .. 146);
-      H  : Hd5_Spot.Fractal_Heap.Header;
-      H2 : Hd5_Spot.Fractal_Heap.Header;
+      H  : Hdf5_Spot.Fractal_Heap.Header;
+      H2 : Hdf5_Spot.Fractal_Heap.Header;
       E  : Error_Kind;
-      Kind : Hd5_Spot.Fractal_Heap.Id_Kind;
+      Kind : Hdf5_Spot.Fractal_Heap.Id_Kind;
       Off : Unsigned_64;
       Len : Unsigned_64;
       DA  : Buffer_Index;
@@ -181,15 +181,15 @@ package body Dense_Cases is
       Id17 : Byte_Buffer (1 .. 17) := [others => 0];
    begin
       Put_Frhp (HB, 7);
-      Hd5_Spot.Fractal_Heap.Parse_Header (HB, 1, 8, 8, H, E);
+      Hdf5_Spot.Fractal_Heap.Parse_Header (HB, 1, 8, 8, H, E);
 
       --  Managed: offset 49, length 14.
       Id7 (1) := 0;
       Id7 (2) := 49;
       Id7 (6) := 14;
-      Hd5_Spot.Fractal_Heap.Decode_Id
+      Hdf5_Spot.Fractal_Heap.Decode_Id
         (Id7, H, 8, 8, Kind, Off, Len, DA, E);
-      Assert (E = None and then Kind = Hd5_Spot.Fractal_Heap.Managed
+      Assert (E = None and then Kind = Hdf5_Spot.Fractal_Heap.Managed
               and then Off = 49 and then Len = 14,
               "managed heap ID");
 
@@ -199,9 +199,9 @@ package body Dense_Cases is
       for I in 2 .. 6 loop
          Id7 (I) := Unsigned_8 (I);
       end loop;
-      Hd5_Spot.Fractal_Heap.Decode_Id
+      Hdf5_Spot.Fractal_Heap.Decode_Id
         (Id7, H, 8, 8, Kind, Off, Len, DA, E);
-      Assert (E = None and then Kind = Hd5_Spot.Fractal_Heap.Tiny
+      Assert (E = None and then Kind = Hdf5_Spot.Fractal_Heap.Tiny
               and then Len = 5 and then DA = 2,
               "tiny heap ID");
 
@@ -209,10 +209,10 @@ package body Dense_Cases is
       Id7 := [others => 0];
       Id7 (1) := 16#10#;
       Id7 (2) := 7;
-      Hd5_Spot.Fractal_Heap.Decode_Id
+      Hdf5_Spot.Fractal_Heap.Decode_Id
         (Id7, H, 8, 8, Kind, Off, Len, DA, E);
       Assert (E = None
-              and then Kind = Hd5_Spot.Fractal_Heap.Huge_Indirect
+              and then Kind = Hdf5_Spot.Fractal_Heap.Huge_Indirect
               and then Off = 7,
               "huge indirect heap ID");
 
@@ -222,10 +222,10 @@ package body Dense_Cases is
       Id17 (1) := 16#10#;
       Put_U64_LE (Id17, 2, 16#1000#);
       Put_U64_LE (Id17, 10, 20);
-      Hd5_Spot.Fractal_Heap.Decode_Id
+      Hdf5_Spot.Fractal_Heap.Decode_Id
         (Id17, H2, 8, 8, Kind, Off, Len, DA, E);
       Assert (E = None
-              and then Kind = Hd5_Spot.Fractal_Heap.Huge_Direct
+              and then Kind = Hdf5_Spot.Fractal_Heap.Huge_Direct
               and then Off = 16#1000# and then Len = 20,
               "huge direct heap ID");
    end Test_Heap_Ids;
@@ -233,36 +233,36 @@ package body Dense_Cases is
    procedure Test_Heap_Row_Map (T : in out Case_T) is
       pragma Unreferenced (T);
       B : Byte_Buffer (1 .. 146);
-      H : Hd5_Spot.Fractal_Heap.Header;
+      H : Hdf5_Spot.Fractal_Heap.Header;
       E : Error_Kind;
       Row, Col : Natural;
       Direct : Boolean;
       Base, Size : Unsigned_64;
    begin
       Put_Frhp (B, 7);
-      Hd5_Spot.Fractal_Heap.Parse_Header (B, 1, 8, 8, H, E);
-      Hd5_Spot.Fractal_Heap.Child_For_Offset
+      Hdf5_Spot.Fractal_Heap.Parse_Header (B, 1, 8, 8, H, E);
+      Hdf5_Spot.Fractal_Heap.Child_For_Offset
         (H, 24618, 0, 8, Row, Col, Direct, Base, Size, E);
       Assert (E = None and then Row = 4 and then Col = 2
               and then Direct and then Base = 24576
               and then Size = 4096,
               "offset 24618 maps to row 4 column 2");
-      Assert (Hd5_Spot.Fractal_Heap.Rows_For_Size (H, 131072) = 7,
+      Assert (Hdf5_Spot.Fractal_Heap.Rows_For_Size (H, 131072) = 7,
               "an indirect block of 131072 bytes has 7 rows");
-      Assert (Hd5_Spot.Fractal_Heap.Row_Base (H, 9) = 524288,
+      Assert (Hdf5_Spot.Fractal_Heap.Row_Base (H, 9) = 524288,
               "row 9 base offset");
    end Test_Heap_Row_Map;
 
    procedure Test_Direct_Checksum (T : in out Case_T) is
       pragma Unreferenced (T);
       HB : Byte_Buffer (1 .. 146);
-      H  : Hd5_Spot.Fractal_Heap.Header;
+      H  : Hdf5_Spot.Fractal_Heap.Header;
       Blk : Byte_Buffer (1 .. 512) := [others => 0];
       E  : Error_Kind;
       DA : Buffer_Index;
    begin
       Put_Frhp (HB, 7);
-      Hd5_Spot.Fractal_Heap.Parse_Header (HB, 1, 8, 8, H, E);
+      Hdf5_Spot.Fractal_Heap.Parse_Header (HB, 1, 8, 8, H, E);
       Blk (1 .. 4) := [16#46#, 16#48#, 16#44#, 16#42#]; -- FHDB
       Blk (5) := 0;
       Put_U64_LE (Blk, 6, 16#1000#);
@@ -270,11 +270,11 @@ package body Dense_Cases is
       --  Checksum over the whole block with the field zeroed.
       Put_U32_LE (Blk, 18, 0);
       Put_U32_LE (Blk, 18, Jenkins_Lookup3 (Blk));
-      Hd5_Spot.Fractal_Heap.Parse_Direct_Block
+      Hdf5_Spot.Fractal_Heap.Parse_Direct_Block
         (Blk, 1, H, 8, 16#1000#, 0, 512, DA, E);
       Assert (E = None and then DA = 22, "direct block checksum");
       Blk (100) := Blk (100) xor 16#FF#;
-      Hd5_Spot.Fractal_Heap.Parse_Direct_Block
+      Hdf5_Spot.Fractal_Heap.Parse_Direct_Block
         (Blk, 1, H, 8, 16#1000#, 0, 512, DA, E);
       Assert (E = Bad_Checksum, "corrupt direct block refused");
    end Test_Direct_Checksum;
@@ -299,7 +299,7 @@ package body Dense_Cases is
       Put_U64_LE (B, 29, 16#1000#);
       Put_U64_LE (B, 37, 16#2000#);
       Put_U64_LE (B, 45, 16#3000#);
-      Hd5_Spot.Attributes.Dense_Info
+      Hdf5_Spot.Attributes.Dense_Info
         (B (1 .. 64), 1, 8, 8, Has, Dense, Heap, Btree, E);
       Assert (E = None and then Has and then Dense
               and then Heap = 16#1000# and then Btree = 16#2000#,
@@ -314,7 +314,7 @@ package body Dense_Cases is
       Put_U16_LE (B, 19, 18);
       Put_U64_LE (B, 27, Unsigned_64'Last);
       Put_U64_LE (B, 35, Unsigned_64'Last);
-      Hd5_Spot.Links.Dense_Info
+      Hdf5_Spot.Links.Dense_Info
         (B (1 .. 64), 1, 8, 8, Has, Dense, Heap, Btree, E);
       Assert (E = None and then Has and then Dense,
               "compact link info");
@@ -335,13 +335,13 @@ package body Dense_Cases is
       B (5) := Character'Pos ('b');
       B (6) := Character'Pos ('c');
       Put_U64_LE (B, 7, 16#2000#);
-      Hd5_Spot.Links.Parse_Link_Body (B, 1, 14, 8, Name, Len, Target, E);
+      Hdf5_Spot.Links.Parse_Link_Body (B, 1, 14, 8, Name, Len, Target, E);
       Assert (E = None and then Len = 3 and then Name (1 .. 3) = "abc"
               and then Target = 16#2000#, "hard link body");
 
       B (2) := 16#08#; -- link type byte present
       B (3) := 1; -- soft link
-      Hd5_Spot.Links.Parse_Link_Body (B, 1, 15, 8, Name, Len, Target, E);
+      Hdf5_Spot.Links.Parse_Link_Body (B, 1, 15, 8, Name, Len, Target, E);
       Assert (E = Unsupported, "soft link body refused");
    end Test_Link_Body;
 

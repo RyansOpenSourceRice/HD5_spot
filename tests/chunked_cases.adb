@@ -4,10 +4,10 @@
 with AUnit.Test_Caller;
 with AUnit.Assertions; use AUnit.Assertions;
 with Interfaces; use Interfaces;
-with Hd5_Spot; use Hd5_Spot;
-with Hd5_Spot.Dataset; use Hd5_Spot.Dataset;
-with Hd5_Spot.V1_Chunk_Tree;
-with Hd5_Spot.Filters;
+with Hdf5_Spot; use Hdf5_Spot;
+with Hdf5_Spot.Dataset; use Hdf5_Spot.Dataset;
+with Hdf5_Spot.V1_Chunk_Tree;
+with Hdf5_Spot.Filters;
 
 package body Chunked_Cases is
 
@@ -157,18 +157,18 @@ package body Chunked_Cases is
    procedure Test_Single_Chunk_Node (T : in out Case_T) is
       pragma Unreferenced (T);
       Node : Byte_Buffer (1 .. 512);
-      Hdr  : Hd5_Spot.V1_Chunk_Tree.Header;
+      Hdr  : Hdf5_Spot.V1_Chunk_Tree.Header;
       Raw  : Chunk_Raw;
       O    : Dim_Array;
       Last : Unsigned_64;
       Error : Error_Kind;
    begin
       Make_Single_Node (Node);
-      Hd5_Spot.V1_Chunk_Tree.Parse_Header
+      Hdf5_Spot.V1_Chunk_Tree.Parse_Header
         (Node, Node'First, 8, Hdr, Error);
       Assert (Error = None, "node header parses, got " & Error'Image);
       Assert (Hdr.Level = 0 and then Hdr.Used = 1, "one leaf entry");
-      Hd5_Spot.V1_Chunk_Tree.Decode_Entry
+      Hdf5_Spot.V1_Chunk_Tree.Decode_Entry
         (Node, Node'First, 8, 2, 0, Hdr, Raw, O, Last, Error);
       Assert (Error = None, "node parses, got " & Error'Image);
       Assert (Raw.Addr = 4016, "chunk at 4016");
@@ -199,7 +199,7 @@ package body Chunked_Cases is
       Hdr  : Byte_Buffer (1 .. 128);
       Node : Byte_Buffer (1 .. 8_192);
       View : Dataset_View;
-      VH   : Hd5_Spot.V1_Chunk_Tree.Header;
+      VH   : Hdf5_Spot.V1_Chunk_Tree.Header;
       Raw  : Chunk_Raw;
       O    : Dim_Array;
       Last : Unsigned_64;
@@ -215,21 +215,21 @@ package body Chunked_Cases is
       Assert (View.Chunk_Bytes = 64, "64 bytes per chunk");
       Assert (View.Chunk_Count = 4, "4 chunks");
       Make_Multi_Node (Node);
-      Hd5_Spot.V1_Chunk_Tree.Parse_Header
+      Hdf5_Spot.V1_Chunk_Tree.Parse_Header
         (Node, Node'First, 8, VH, Error);
       Assert (Error = None, "node header parses");
       Assert (VH.Used = 4, "4 entries");
-      Hd5_Spot.V1_Chunk_Tree.Decode_Entry
+      Hdf5_Spot.V1_Chunk_Tree.Decode_Entry
         (Node, Node'First, 8, 2, 0, VH, Raw, O, Last, Error);
       Assert (Error = None, "entry 0");
       Assert (Raw.Addr = 4016, "chunk 0 at 4016");
-      Hd5_Spot.V1_Chunk_Tree.Decode_Entry
+      Hdf5_Spot.V1_Chunk_Tree.Decode_Entry
         (Node, Node'First, 8, 2, 1, VH, Raw, O, Last, Error);
       Assert (Raw.Addr = 4080 and then O (2) = 4, "chunk 1 at 4080");
-      Hd5_Spot.V1_Chunk_Tree.Decode_Entry
+      Hdf5_Spot.V1_Chunk_Tree.Decode_Entry
         (Node, Node'First, 8, 2, 2, VH, Raw, O, Last, Error);
       Assert (Raw.Addr = 4144 and then O (1) = 4, "chunk 2 at 4144");
-      Hd5_Spot.V1_Chunk_Tree.Decode_Entry
+      Hdf5_Spot.V1_Chunk_Tree.Decode_Entry
         (Node, Node'First, 8, 2, 3, VH, Raw, O, Last, Error);
       Assert (Raw.Addr = 4208, "chunk 3 at 4208");
    end Test_Multi_Chunk_Node;
@@ -389,7 +389,7 @@ package body Chunked_Cases is
       Hdr  : Byte_Buffer (1 .. 256);
       Node : Byte_Buffer (1 .. 8_192);
       View : Dataset_View;
-      VH   : Hd5_Spot.V1_Chunk_Tree.Header;
+      VH   : Hdf5_Spot.V1_Chunk_Tree.Header;
       Raw  : Chunk_Raw;
       O    : Dim_Array;
       Last : Unsigned_64;
@@ -410,13 +410,13 @@ package body Chunked_Cases is
       Put_LE32 (Node, 65, 42);
       Put_LE32 (Node, 105, 43);
       Put_LE32 (Node, 145, 43);
-      Hd5_Spot.V1_Chunk_Tree.Parse_Header
+      Hdf5_Spot.V1_Chunk_Tree.Parse_Header
         (Node, Node'First, 8, VH, Error);
       Assert (Error = None, "filtered node header");
-      Hd5_Spot.V1_Chunk_Tree.Decode_Entry
+      Hdf5_Spot.V1_Chunk_Tree.Decode_Entry
         (Node, Node'First, 8, 2, 0, VH, Raw, O, Last, Error);
       Assert (Raw.Stored_Size = 40, "stored 40");
-      Hd5_Spot.V1_Chunk_Tree.Decode_Entry
+      Hdf5_Spot.V1_Chunk_Tree.Decode_Entry
         (Node, Node'First, 8, 2, 1, VH, Raw, O, Last, Error);
       Assert (Raw.Stored_Size = 42, "stored 42");
    end Test_Filtered_Node;

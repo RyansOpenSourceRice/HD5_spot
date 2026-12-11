@@ -1,4 +1,4 @@
-# HD5_spot
+# HDF5_spot
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](LICENSE)
 [![SPARK](https://img.shields.io/badge/SPARK-Silver%20(starting%20point)-teal?style=flat-square)](SPECIFICATION.md)
@@ -45,11 +45,11 @@ is SPARK Silver plus tests — not the end state.
   2022 and `Interfaces`. File I/O goes through one thin
   `Ada.Streams.Stream_IO` backend. Linux x86_64 is the baseline;
   anything with a 64-bit Ada toolchain is expected to work.
-- **C-callable.** `Hd5_Spot.C_API` exports `hd5_open`, `hd5_close`,
-  `hd5_read_at`, `hd5_superblock`, `hd5_list_names`, `hd5_list_attrs`,
-  `hd5_attr_size`, `hd5_read_attr`, `hd5_write_dataset_file`,
-  `hd5_write_multi_file`, `hd5_write_multi_file_attrs`, and
-  `hd5_last_error` with a stable error-code ABI (`include/hd5_spot.h`),
+- **C-callable.** `Hdf5_Spot.C_API` exports `hdf5_open`, `hdf5_close`,
+  `hdf5_read_at`, `hdf5_superblock`, `hdf5_list_names`, `hdf5_list_attrs`,
+  `hdf5_attr_size`, `hdf5_read_attr`, `hdf5_write_dataset_file`,
+  `hdf5_write_multi_file`, `hdf5_write_multi_file_attrs`, and
+  `hdf5_last_error` with a stable error-code ABI (`include/hdf5_spot.h`),
   so C programs can call the library without an Ada toolchain. Static
   linking requires the standard `adainit`/`adafinal` pair around use
   (see `tests/e2e_c_smoke.c`).
@@ -57,8 +57,8 @@ is SPARK Silver plus tests — not the end state.
 ## Layout
 
 ```text
-src/        library (Hd5_Spot + Superblock/Dataset/Object_Header/Links/Attributes/Fixed_Array/Groups/Stream_File/Writer/C_API/Filters + c_shim)
-include/    public C header (hd5_spot.h)
+src/        library (Hdf5_Spot + Superblock/Dataset/Object_Header/Links/Attributes/Fixed_Array/Groups/Stream_File/Writer/C_API/Filters + c_shim)
+include/    public C header (hdf5_spot.h)
 tests/      AUnit suites + runner (tests.gpr),
             E2E oracle (e2e_oracle.sh), differential compat (compat.sh),
             C smoke/write (c_smoke.gpr)
@@ -72,7 +72,7 @@ alr build
 alr test
 alr exec -- gprbuild -P examples/examples.gpr
 alr exec -- ./tests/e2e_oracle.sh   # needs h5import h5dump h5ls
-alr exec -- gnatprove -P hd5_spot.gpr --mode=silver --level=2 --checks-as-errors=on
+alr exec -- gnatprove -P hdf5_spot.gpr --mode=silver --level=2 --checks-as-errors=on
 ```
 
 `main` is protected; work lands via `dev` and reviewed pull requests.
