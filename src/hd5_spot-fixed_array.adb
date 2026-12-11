@@ -21,7 +21,6 @@ package body Hd5_Spot.Fixed_Array is
    begin
       for I in 0 .. Width - 1 loop
          pragma Loop_Invariant (Natural (P) = Natural (Pos) + I);
-         pragma Loop_Invariant (P <= Buf'Last);
          R := R or Shift_Left (Unsigned_64 (Buf (P)), 8 * I);
          exit when I = Width - 1;
          P := P + 1;
@@ -31,22 +30,48 @@ package body Hd5_Spot.Fixed_Array is
 
    function Undefined_Offset (S_Off : Natural) return Unsigned_64 is
      (case S_Off is
-         when 2 => 16#FFFF#,
-         when 4 => 16#FFFF_FFFF#,
-         when others => Unsigned_64'Last)
+        when 2 => 16#FFFF#,
+        when 4 => 16#FFFF_FFFF#,
+        when others => Unsigned_64'Last)
    with Inline;
 
-   --  Layout version 4 stores a filtered chunk size in "one more byte
-   --  than the unfiltered size needs, capped at 8"; version 5 uses
-   --  Size of Offsets.
-   function V4_Size_Width (V : Unsigned_64) return Natural is
-     (if V <= 16#FF# then 2
-      elsif V <= 16#FFFF# then 3
-      elsif V <= 16#FF_FFFF# then 4
-      elsif V <= 16#FFFF_FFFF# then 5
-      elsif V <= 16#FF_FFFF_FFFF# then 6
-      elsif V <= 16#FFFF_FFFF_FFFF# then 7
-      else 8);
+   function Prefix_Bytes
+     (Info : Header_Info; S_Off : Natural) return Natural
+   is
+      NP : constant Unsigned_64 := Pages (Info);
+      B  : Natural;
+   begin
+      if Info.Page_Bits > Max_Page_Bits or else NP > Unsigned_64 (Natural'Last)
+      then
+         return 0;
+      end if;
+      B := Bitmap_Bytes (NP);
+      if B > Max_Page_Bytes
+        or else 6 + S_Off + B + 4 > Max_Page_Bytes + 4
+      then
+         return 0;
+      end if;
+      return 6 + S_Off + B + 4;
+   end Prefix_Bytes;
+
+   function Block_Bytes
+     (Info : Header_Info; S_Off : Natural) return Natural
+   is
+      E : Unsigned_64;
+   begin
+      if Info.Entry_Size not in 1 .. 32 then
+         return 0;
+      end if;
+      if Info.Max_Entries > Unsigned_64 (Natural'Last) then
+         return 0;
+      end if;
+      E := Unsigned_64 (Natural (Info.Max_Entries))
+        * Unsigned_64 (Info.Entry_Size);
+      if E + 4 > Unsigned_64 (Max_Page_Bytes + 4) then
+         return 0;
+      end if;
+      return 10 + S_Off + Natural (E);
+   end Block_Bytes;
 
    procedure Parse_Header
      (Buf   : Byte_Buffer;
@@ -59,6 +84,8 @@ package body Hd5_Spot.Fixed_Array is
       Total : constant Natural := Header_Bytes (S_Off, S_Len);
       Raw   : Unsigned_64;
       Addr  : Unsigned_64;
+      PE    : Unsigned_64;
+      EB    : Natural;
    begin
       Info :=
         (Client => 0, Entry_Size => 0, Page_Bits => 0,
@@ -80,8 +107,7 @@ package body Hd5_Spot.Fixed_Array is
          return;
       end if;
       Raw := Get_LE_Var (Buf, Pos + 8, S_Len);
-      if Raw = 0 or else Raw > Unsigned_64 (Dataset.Max_Chunks) then
-         Error := Unsupported;
+      if Raw = 0 then
          return;
       end if;
       Addr := Get_LE_Var (Buf, Pos + 8 + Buffer_Index (S_Len), S_Off);
@@ -97,52 +123,88 @@ package body Hd5_Spot.Fixed_Array is
         (Client      => Buf (Pos + 5),
          Entry_Size  => Natural (Buf (Pos + 6)),
          Page_Bits   => Natural (Buf (Pos + 7)),
-         Max_Entries => Natural (Raw),
+         Max_Entries => Raw,
          Data_Addr   => Addr);
-      --  Entry size is bounded by the largest supported form
-      --  (offset + offset + mask); zero or huge values are corrupt.
       if Info.Entry_Size not in 1 .. 32 then
          Error := Bad_Layout;
+         return;
+      end if;
+      if Info.Page_Bits > Max_Page_Bits then
+         Error := Unsupported;
+         return;
+      end if;
+      PE := Page_Entries (Info.Page_Bits);
+      if PE = 0 then
+         Error := Unsupported;
+         return;
+      end if;
+      --  Bound the buffer needed to read one page, or the whole
+      --  unpaged block, to Max_Page_Bytes (entries) + checksum.
+      if Info.Max_Entries > PE then
+         EB := Natural (PE);
+      else
+         if Info.Max_Entries > Unsigned_64 (Natural'Last) then
+            Error := Unsupported;
+            return;
+         end if;
+         EB := Natural (Info.Max_Entries);
+      end if;
+      if EB = 0
+        or else Unsigned_64 (EB) * Unsigned_64 (Info.Entry_Size)
+          > Unsigned_64 (Max_Page_Bytes)
+      then
+         Error := Unsupported;
          return;
       end if;
       Error := None;
    end Parse_Header;
 
-   procedure Parse_Block
-     (Buf            : Byte_Buffer;
-      Pos            : Buffer_Index;
-      S_Off          : Natural;
-      Layout_Version : Natural;
-      Info           : Header_Info;
-      View           : Dataset.Dataset_View;
-      Plan           : out Dataset.Chunk_Plan;
-      Error          : out Error_Kind)
+   function Entries_In_Page
+     (Info : Header_Info; Page : Unsigned_64) return Unsigned_64
    is
-      Total    : constant Natural :=
-        Block_Bytes (S_Off, Info.Max_Entries, Info.Entry_Size);
-      Elem_At  : constant Buffer_Index :=
-        Pos + 6 + Buffer_Index (S_Off);
-      C_Bytes  : constant Unsigned_64 := View.Chunk_Bytes;
-      Size_W   : constant Natural :=
-        (if Layout_Version >= 5 then S_Off
-         else V4_Size_Width (C_Bytes));
-      Expect_ES : Natural;
-      Undefined : constant Unsigned_64 := Undefined_Offset (S_Off);
-      Addr      : Unsigned_64;
-      Stored    : Unsigned_64;
-      Mask      : Unsigned_32;
-      Origin    : Dataset.Dim_Array := [others => 0];
-      Idx       : Unsigned_64;
-      Grid      : Unsigned_64;
+      PE : constant Unsigned_64 := Page_Entries (Info.Page_Bits);
    begin
-      for I in Plan.Entries'Range loop
-         Plan.Entries (I) :=
-           (Origin => [others => 0], Addr => 0, Stored_Size => 0);
-      end loop;
-      Plan.Count := 0;
-      Plan.Chunk_Bytes := 0;
-      Error := Bad_Signature;
+      if PE = 0 or else Page >= Pages (Info) then
+         return 0;
+      elsif Page = Pages (Info) - 1 then
+         return Info.Max_Entries - Page * PE;
+      else
+         return PE;
+      end if;
+   end Entries_In_Page;
 
+   function Page_Bytes
+     (Info : Header_Info; Page : Unsigned_64) return Natural
+   is
+      N : constant Unsigned_64 := Entries_In_Page (Info, Page);
+   begin
+      if Info.Entry_Size = 0 then
+         return 0;
+      end if;
+      if N = 0
+        or else N > Unsigned_64 (Max_Page_Bytes / Info.Entry_Size)
+      then
+         return 0;
+      end if;
+      return Natural (N) * Info.Entry_Size + 4;
+   end Page_Bytes;
+
+   procedure Parse_Paged_Prefix
+     (Buf       : Byte_Buffer;
+      Pos       : Buffer_Index;
+      S_Off     : Natural;
+      Info      : Header_Info;
+      Hdr_Addr  : File_Offset;
+      Error     : out Error_Kind)
+   is
+      Prefix : constant Natural := Prefix_Bytes (Info, S_Off);
+      Addr   : Unsigned_64;
+   begin
+      Error := Bad_Signature;
+      if Prefix = 0 or else Prefix > 65_536 then
+         Error := Unsupported;
+         return;
+      end if;
       if Buf (Pos .. Pos + 3) /=
         [Character'Pos ('F'), Character'Pos ('A'),
          Character'Pos ('D'), Character'Pos ('B')]
@@ -157,125 +219,93 @@ package body Hd5_Spot.Fixed_Array is
       if Buf (Pos + 5) /= Info.Client then
          return;
       end if;
-      if Info.Client /= (if View.Is_Filtered then 1 else 0) then
+      Addr := Get_LE_Var (Buf, Pos + 6, S_Off);
+      if Addr /= Unsigned_64 (Hdr_Addr) then
          return;
       end if;
-      if not Object_Header.Checksum_OK (Buf, Pos, Total) then
+      if not Object_Header.Checksum_OK (Buf, Pos, Prefix) then
          Error := Bad_Checksum;
          return;
       end if;
-      --  The data block is paged when the array has more entries than
-      --  fit in one page. Max_Entries <= 64 makes page bits >= 6
-      --  always unpaged; smaller page sizes are refused.
-      if Info.Page_Bits < 6
-        and then Info.Max_Entries
-          > Natural (Shift_Left (Unsigned_32 (1), Info.Page_Bits))
-      then
-         Error := Unsupported;
-         return;
-      end if;
-      Expect_ES :=
-        (if not View.Is_Filtered then S_Off
-         else S_Off + Size_W + 4);
-      if Info.Entry_Size /= Expect_ES or else Size_W not in 1 .. 8 then
-         Error := Unsupported;
-         return;
-      end if;
-      if Info.Max_Entries /= View.Chunk_Count then
-         Error := Unsupported;
-         return;
-      end if;
-
-      for I in 0 .. Info.Max_Entries - 1 loop
-         pragma Loop_Invariant (Plan.Count = I);
-         declare
-            Ent_At : constant Buffer_Index :=
-              Elem_At + Buffer_Index (I * Info.Entry_Size + 1) - 1;
-         begin
-            Addr := Get_LE_Var (Buf, Ent_At, S_Off);
-            if Addr = Undefined then
-               Error := Unsupported;
-               return;
-            end if;
-            if View.Is_Filtered then
-               Stored := Get_LE_Var
-                 (Buf, Ent_At + Buffer_Index (S_Off), Size_W);
-               Mask := Get_U32_LE
-                 (Buf, Ent_At + Buffer_Index (S_Off + Size_W));
-               if Mask /= 0 then
-                  Error := Unsupported;
-                  return;
-               end if;
-               if Stored = 0
-                 or else Stored > Unsigned_64 (Max_Stored_Chunk)
-               then
-                  Error := Bad_Layout;
-                  return;
-               end if;
-            else
-               Stored := C_Bytes;
-               if C_Bytes > Unsigned_64 (Unsigned_32'Last) then
-                  Error := Unsupported;
-                  return;
-               end if;
-            end if;
-            if Stored > Unsigned_64'Last - Addr then
-               Error := Bad_Offset;
-               return;
-            end if;
-         end;
-
-         --  Linear row-major chunk index -> element origin.
-         Idx := Unsigned_64 (I);
-         for K in 1 .. View.Rank loop
-            declare
-               D : constant Natural := View.Rank + 1 - K;
-            begin
-               if View.Chunk_Dims (D) = 0 then
-                  Error := Unsupported;
-                  return;
-               end if;
-               Grid := View.Dims (D) / View.Chunk_Dims (D);
-               if Grid = 0 then
-                  Error := Unsupported;
-                  return;
-               end if;
-               Origin (D) := (Idx mod Grid) * View.Chunk_Dims (D);
-               Idx := Idx / Grid;
-            end;
-         end loop;
-         for D in View.Rank + 1 .. Dataset.Max_Dims loop
-            Origin (D) := 0;
-         end loop;
-
-         --  No two chunk extents may overlap.
-         for J in 1 .. Dataset.Max_Chunks loop
-            exit when J > Plan.Count;
-            declare
-               A : constant Unsigned_64 := Plan.Entries (J).Addr;
-               B : constant Unsigned_64 :=
-                 Unsigned_64 (Plan.Entries (J).Stored_Size);
-            begin
-               if B = 0 then
-                  Error := Bad_Layout;
-                  return;
-               end if;
-               if not (Addr + Stored <= A or else A + B <= Addr) then
-                  Error := Bad_Layout;
-                  return;
-               end if;
-            end;
-         end loop;
-
-         Plan.Entries (Plan.Count + 1) :=
-           (Origin      => Origin,
-            Addr        => Addr,
-            Stored_Size => Unsigned_32 (Stored));
-         Plan.Count := Plan.Count + 1;
-      end loop;
-
-      Plan.Chunk_Bytes := C_Bytes;
       Error := None;
-   end Parse_Block;
+   end Parse_Paged_Prefix;
+
+   function Page_Initialized
+     (Buf        : Byte_Buffer;
+      Prefix_Pos : Buffer_Index;
+      S_Off      : Natural;
+      Page       : Unsigned_64) return Boolean
+   is
+      Bitmap_At : Buffer_Index;
+      Byte_At   : Natural;
+      Mask      : Unsigned_8;
+   begin
+      if Page / 8 > Unsigned_64 (Natural'Last) then
+         return False;
+      end if;
+      Byte_At := Natural (Page / 8);
+      if Buf'Last < 6 + S_Off then
+         return False;
+      end if;
+      if Prefix_Pos > Buf'Last - (6 + S_Off) then
+         return False;
+      end if;
+      Bitmap_At := Buffer_Index (Prefix_Pos + 6 + S_Off);
+      if Bitmap_At > Buf'Last then
+         return False;
+      end if;
+      if Byte_At > Buf'Last - Bitmap_At then
+         return False;
+      end if;
+      Mask := Shift_Right (Unsigned_8 (16#80#), Natural (Page mod 8));
+      return (Buf (Bitmap_At + Byte_At) and Mask) /= 0;
+   end Page_Initialized;
+
+   procedure Check_Page
+     (Buf   : Byte_Buffer;
+      Pos   : Buffer_Index;
+      Bytes : Natural;
+      Error : out Error_Kind)
+   is
+   begin
+      if Bytes > 65_536 then
+         Error := Unsupported;
+         return;
+      end if;
+      if Object_Header.Checksum_OK (Buf, Pos, Bytes) then
+         Error := None;
+      else
+         Error := Bad_Checksum;
+      end if;
+   end Check_Page;
+
+   procedure Parse_Entry
+     (Buf      : Byte_Buffer;
+      Pos      : Buffer_Index;
+      S_Off    : Natural;
+      Size_W   : Natural;
+      Filtered : Boolean;
+      Raw      : out Dataset.Chunk_Raw;
+      Error    : out Error_Kind)
+   is
+      A : constant Unsigned_64 := Get_LE_Var (Buf, Pos, S_Off);
+   begin
+      Raw := (Addr => 0, Stored_Size => 0, Filter_Mask => 0,
+              Defined => False);
+      Error := Bad_Layout;
+      if A = Undefined_Offset (S_Off) then
+         Error := None;
+         return;
+      end if;
+      Raw.Addr := A;
+      Raw.Defined := True;
+      if Filtered then
+         Raw.Stored_Size :=
+           Get_LE_Var (Buf, Pos + Buffer_Index (S_Off), Size_W);
+         Raw.Filter_Mask :=
+           Get_U32_LE (Buf, Pos + Buffer_Index (S_Off + Size_W));
+      end if;
+      Error := None;
+   end Parse_Entry;
 
 end Hd5_Spot.Fixed_Array;

@@ -2,11 +2,12 @@
 # Copyright 2026 Ryan
 # SPDX-License-Identifier: Apache-2.0
 #
-# End-to-end oracle for hd5_spot v0.12.0: build fixtures with h5import
+# End-to-end oracle for hd5_spot v0.13.0: build fixtures with h5import
 # and h5py (including libver='latest' version-2 headers, compact and
-# dense links/attributes, modern chunk indexes and checksums), then
-# check list_group / read_dataset / list_attrs / read_attr and the C
-# streaming count against h5ls / h5dump / h5py.
+# dense links/attributes, every modern chunk index family, partial
+# edges, sparse fill values, and checksums), then check list_group /
+# read_dataset / list_attrs / read_attr and the C streaming count
+# against h5ls / h5dump / h5py.
 # Needs: h5import h5dump h5ls alr gprbuild gcc-able toolchain,
 #        python3 with h5py (attribute fixtures only).
 # Skips gracefully (exit 0) when the HDF5 tools are absent.
@@ -825,6 +826,109 @@ PYCHEAP2
   fi
 else
   echo "skip: python3+h5py absent, latest-format oracle skipped"
+fi
+
+
+# ---- chunk indexes (v0.13.0): v1 depth, paged FA, EA, v2 B-tree ----
+if command -v python3 >/dev/null 2>&1 &&
+   python3 -c "import h5py" >/dev/null 2>&1; then
+  python3 - "$TMP" <<'PYCHUNK'
+import sys, h5py, numpy as np
+t = sys.argv[1]
+
+def want(name, d):
+    open(t + "/" + name + ".want", "wb").write(d[:].tobytes())
+
+# default format: multi-level v1 B-tree (2000 chunks)
+with h5py.File(t + "/chunk_v1big.h5", "w") as f:
+    d = f.create_dataset("d", shape=(200000,), dtype="<i4", chunks=(100,))
+    d[:] = np.arange(200000, dtype="<i4")
+    want("chunk_v1big", d)
+# latest: paged Fixed Array
+with h5py.File(t + "/chunk_fa.h5", "w", libver="latest") as f:
+    d = f.create_dataset("d", shape=(200000,), dtype="<i4", chunks=(100,))
+    d[:] = np.arange(200000, dtype="<i4")
+    want("chunk_fa", d)
+# latest: Extensible Array with secondary blocks and paged data blocks
+with h5py.File(t + "/chunk_ea.h5", "w", libver="latest") as f:
+    d = f.create_dataset("d", shape=(2000000,), maxshape=(None,),
+                         dtype="<i4", chunks=(100,))
+    d[:] = np.arange(2000000, dtype="<i4")
+    want("chunk_ea", d)
+# latest: v2 B-tree chunk index, two unlimited dimensions
+with h5py.File(t + "/chunk_bt2.h5", "w", libver="latest") as f:
+    d = f.create_dataset("d", shape=(205, 207), maxshape=(None, None),
+                         dtype="<i4", chunks=(10, 10))
+    d[:] = np.arange(205 * 207, dtype="<i4").reshape(205, 207)
+    want("chunk_bt2", d)
+# latest: filtered partial-edge chunks
+with h5py.File(t + "/chunk_edge.h5", "w", libver="latest") as f:
+    d = f.create_dataset("d", shape=(2050,), dtype="<i4", chunks=(100,),
+                         compression="gzip")
+    d[:] = np.arange(2050, dtype="<i4")
+    want("chunk_edge", d)
+# default: unfiltered partial-edge chunk
+with h5py.File(t + "/chunk_v1edge.h5", "w") as f:
+    d = f.create_dataset("d", shape=(2050,), dtype="<i4", chunks=(100,))
+    d[:] = np.arange(2050, dtype="<i4")
+    want("chunk_v1edge", d)
+# latest: Fixed Array with an unwritten second page
+with h5py.File(t + "/chunk_fa_sparse.h5", "w", libver="latest") as f:
+    d = f.create_dataset("d", shape=(2000,), dtype="<i4", chunks=(1,),
+                         fillvalue=9)
+    d[0:10] = np.arange(10, dtype="<i4")
+    want("chunk_fa_sparse", d)
+# latest: filtered EA with paged data blocks
+with h5py.File(t + "/chunk_ea_filtered.h5", "w", libver="latest") as f:
+    d = f.create_dataset("d", shape=(2000000,), maxshape=(None,),
+                         dtype="<i4", chunks=(100,), compression="gzip")
+    d[:] = np.arange(2000000, dtype="<i4")
+    want("chunk_ea_filtered", d)
+# latest: sparse EA with a non-zero fill value
+with h5py.File(t + "/chunk_sparse.h5", "w", libver="latest") as f:
+    d = f.create_dataset("d", shape=(200000,), maxshape=(None,), dtype="<i4",
+                         chunks=(100,), fillvalue=42)
+    d[0:1000] = np.arange(1000, dtype="<i4")
+    d[199000:199100] = 7
+    want("chunk_sparse", d)
+# latest: unfiltered chunks above 1 MiB (streamed in segments)
+with h5py.File(t + "/chunk_big.h5", "w", libver="latest") as f:
+    d = f.create_dataset("d", shape=(800000,), dtype="<i4", chunks=(400000,))
+    d[:] = np.arange(800000, dtype="<i4")
+    want("chunk_big", d)
+PYCHUNK
+
+  for f in chunk_v1big chunk_fa chunk_ea chunk_bt2 chunk_edge \
+           chunk_v1edge chunk_sparse chunk_big chunk_fa_sparse \
+           chunk_ea_filtered; do
+    if "$BIN/read_dataset" "$TMP/$f.h5" /d > "$TMP/$f.got" 2>"$TMP/$f.err" &&
+       cmp -s "$TMP/$f.got" "$TMP/$f.want"; then
+      ok "chunk index $f matches h5py"
+    else
+      no "chunk index $f matches h5py"
+    fi
+  done
+
+  for f in chunk_fa chunk_ea chunk_bt2; do
+    python3 - "$TMP/$f.h5" "$f" <<'PYCORRUPT'
+import sys
+p, name = sys.argv[1], sys.argv[2]
+d = bytearray(open(p, "rb").read())
+sig = {"chunk_fa": b"FAHD", "chunk_ea": b"EAHD",
+       "chunk_bt2": b"BTHD"}[name]
+size = {"chunk_fa": 28, "chunk_ea": 72, "chunk_bt2": 38}[name]
+i = d.find(sig)
+d[i + size - 1] ^= 0xFF
+open(p, "wb").write(d)
+PYCORRUPT
+    if "$BIN/read_dataset" "$TMP/$f.h5" /d 2>&1 | grep -q BAD_CHECKSUM; then
+      ok "corrupt $f index header refused"
+    else
+      no "corrupt $f index header refused"
+    fi
+  done
+else
+  echo "skip: python3+h5py absent, chunk-index oracle skipped"
 fi
 
 echo "e2e: $pass passed, $fail failed"

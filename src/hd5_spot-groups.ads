@@ -115,35 +115,6 @@ package Hd5_Spot.Groups is
       Len         : out Natural;
       Error       : out Error_Kind);
 
-   --  Resolve one single-chunk unfiltered dataset: read the chunk
-   --  B-tree v1 node at View.Chunk_Btree and return the sole chunk
-   --  data address. Multi-chunk and truncated nodes are
-   --  Unsupported/Truncated/Io_Error (never a misread); filtered
-   --  datasets are Unsupported here (use Resolve_Chunk_List plus
-   --  Filters). View must have Is_Chunked set by Dataset.Locate.
-   procedure Resolve_Single_Chunk
-     (H         : Stream_File.Handle;
-      View      : Dataset.Dataset_View;
-      S_Off     : Natural;
-      Data_Addr : out File_Offset;
-      Error     : out Error_Kind);
-
-   --  Resolve a chunked dataset (v1 B-tree leaf, Single Chunk, or
-   --  unpaged Fixed Array) into a validated chunk map. Accepts
-   --  1 .. Dataset.Max_Chunks chunks with exact division
-   --  (unfiltered or shuffle/deflate filtered, stored sizes in the
-   --  plan); deeper trees, implicit/extensible/v2-B-tree indexes,
-   --  partial edges, other-filtered, sparse or overlapping maps are
-   --  Unsupported/Truncated/Io_Error (never a misread). View must
-   --  have Is_Chunked set by Dataset.Locate.
-   procedure Resolve_Chunk_List
-     (H     : Stream_File.Handle;
-      View  : Dataset.Dataset_View;
-      S_Off : Natural;
-      S_Len : Natural;
-      Plan  : out Dataset.Chunk_Plan;
-      Error : out Error_Kind);
-
    Max_Write_Groups : constant Positive := Hd5_Spot.Writer.Max_Write_Groups;
    Max_Write_Datasets : constant Positive :=
      Hd5_Spot.Writer.Max_Write_Datasets;

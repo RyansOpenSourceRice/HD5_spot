@@ -13,6 +13,8 @@
 
 pragma SPARK_Mode (On);
 
+with Hd5_Spot.Dataset;
+
 package Hd5_Spot.V2_Btree is
 
    --  Depth is a 16-bit field, but a node holds at least one record
@@ -28,6 +30,8 @@ package Hd5_Spot.V2_Btree is
    Type_Huge_Indirect : constant Unsigned_8 := 1;
    Type_Link_Name     : constant Unsigned_8 := 5;
    Type_Attr_Name     : constant Unsigned_8 := 8;
+   Type_Chunk         : constant Unsigned_8 := 10;
+   Type_Chunk_Filtered : constant Unsigned_8 := 11;
 
    type Header is record
       Btype     : Unsigned_8;
@@ -180,6 +184,30 @@ package Hd5_Spot.V2_Btree is
       Error  : out Error_Kind)
    with
      Pre => Valid (Info)
+       and then Pos >= Buf'First
+       and then Pos + Buffer_Index (Info.Rec_Size) - 1 <= Buf'Last;
+
+   --  Chunk index record (types 10/11): Rank 8-byte scaled offsets,
+   --  then the chunk address, then (filtered) a stored-size field
+   --  whose width is derived from Rec_Size and the filter mask.
+   procedure Chunk_Record
+     (Buf      : Byte_Buffer;
+      Pos      : Buffer_Index;
+      Info     : Header;
+      Rank     : Natural;
+      S_Off    : Natural;
+      Filtered : Boolean;
+      Origin   : out Dataset.Dim_Array;
+      Raw      : out Dataset.Chunk_Raw;
+      Error    : out Error_Kind)
+   with
+     Pre => Valid (Info)
+       and then Rank in 1 .. Dataset.Max_Dims
+       and then S_Off in 2 | 4 | 8
+       and then (if Filtered then
+                   Info.Rec_Size >= Rank * 8 + S_Off + 4
+                 else
+                   Info.Rec_Size >= Rank * 8 + S_Off)
        and then Pos >= Buf'First
        and then Pos + Buffer_Index (Info.Rec_Size) - 1 <= Buf'Last;
 

@@ -122,7 +122,11 @@ pref:M_V120 a pref:Milestone ;
     pref:status "complete" .
 
 pref:M_V130 a pref:Milestone ;
-    rdfs:label "v0.13.0+ remaining chunk indexes, compact datasets, shared messages" ;
+    rdfs:label "v0.13.0 chunked reads: streaming cursor, v1 depth, FA paging, EA, v2 B-tree, partial edges, fill values" ;
+    pref:status "complete" .
+
+pref:M_V140 a pref:Milestone ;
+    rdfs:label "v0.14.0 compact datasets, shared messages, old-style group streaming, writer scale-up" ;
     pref:status "not-started" .
 
 pref:D_StreamingFirst a pref:Decision ;

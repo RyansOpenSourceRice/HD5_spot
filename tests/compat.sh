@@ -8,8 +8,8 @@
 # attribute, and filtered-chunk files (h5py uses libver='earliest'),
 # plus a libver='latest' modern-format matrix (object header v2,
 # compact links, dataspace v2, filter v2, single-chunk and fixed-array
-# indexes, dense groups/attributes). Consumers: our
-# read_dataset/list_group, h5dump/h5ls, h5py, and the C streaming
+# indexes, dense groups/attributes, chunk-index families). Consumers:
+# our read_dataset/list_group, h5dump/h5ls, h5py, and the C streaming
 # count.
 # Values must be identical across every producer and every reader;
 # Ada/C files must also be byte-identical.

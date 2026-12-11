@@ -68,6 +68,9 @@ package Hd5_Spot is
    --  Filter pipeline message (only shuffle/deflate supported).
    Msg_Filter_Pipeline : constant Unsigned_16 := 16#000B#;
 
+   --  Fill value message (dataset creation property, 0x0005).
+   Msg_Fill_Value : constant Unsigned_16 := 16#0005#;
+
    --  Attribute message type (names + scalar values, v0.4.0).
    Msg_Attribute : constant Unsigned_16 := 16#000C#;
 

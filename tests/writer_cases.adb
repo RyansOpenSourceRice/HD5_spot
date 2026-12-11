@@ -9,6 +9,7 @@ with Hd5_Spot.Dataset; use Hd5_Spot.Dataset;
 with Hd5_Spot.Attributes;
 with Hd5_Spot.Filters;
 with Hd5_Spot.Groups;
+with Hd5_Spot.Chunks;
 with Hd5_Spot.Stream_File;
 with Hd5_Spot.Superblock; use Hd5_Spot.Superblock;
 with Hd5_Spot.Symbol; use Hd5_Spot.Symbol;
@@ -1067,7 +1068,12 @@ package body Writer_Cases is
       Hdr_Total : Natural;
       Addr : File_Offset;
       View : Dataset_View;
-      Plan : Chunk_Plan;
+      Cur  : Hd5_Spot.Chunks.Cursor;
+      Ent  : Chunk_Entry;
+      Done : Boolean;
+      Idx  : Unsigned_64;
+      Addr0 : File_Offset := 0;
+      Addr3 : File_Offset := 0;
       Got : Byte_Buffer (1 .. 16) := [others => 0];
       Error : Error_Kind;
    begin
@@ -1119,27 +1125,38 @@ package body Writer_Cases is
       Assert (View.Is_Chunked, "view marked chunked");
       Assert (View.Chunk_Dims (1) = 2 and then View.Chunk_Dims (2) = 2,
         "chunk dims read back");
-      Hd5_Spot.Groups.Resolve_Chunk_List
-        (H, View, Super.Size_Of_Offsets, Super.Size_Of_Lengths, Plan, Error);
-      Assert (Error = None, "chunk list ok, got " & Error'Image);
-      Assert (Plan.Count = 4, "four chunk entries");
-      Assert (Plan.Chunk_Bytes = 16, "16 bytes per chunk");
-      Assert (Plan.Entries (1).Origin (1) = 0
-        and then Plan.Entries (1).Origin (2) = 0, "first origin");
-      Assert (Plan.Entries (2).Origin (1) = 0
-        and then Plan.Entries (2).Origin (2) = 2, "second origin");
-      Assert (Plan.Entries (3).Origin (1) = 2
-        and then Plan.Entries (3).Origin (2) = 0, "third origin");
-      Assert (Plan.Entries (4).Origin (1) = 2
-        and then Plan.Entries (4).Origin (2) = 2, "fourth origin");
-      Hd5_Spot.Stream_File.Read_At
-        (H, Plan.Entries (1).Addr, Got, Error);
+      Hd5_Spot.Chunks.Open
+        (H, View, Super.Size_Of_Offsets, Super.Size_Of_Lengths, Cur, Error);
+      Assert (Error = None, "chunk cursor ok, got " & Error'Image);
+      Assert (View.Chunk_Bytes = 16, "16 bytes per chunk");
+      for K in 0 .. 3 loop
+         Hd5_Spot.Chunks.Next_Chunk (Cur, Idx, Ent, Done, Error);
+         Assert (Error = None and then not Done, "chunk " & K'Image);
+         Assert (Idx = Unsigned_64 (K), "chunk index " & K'Image);
+         if K = 0 then
+            Addr0 := Ent.Addr;
+            Assert (Ent.Origin (1) = 0 and then Ent.Origin (2) = 0,
+              "first origin");
+         elsif K = 1 then
+            Assert (Ent.Origin (1) = 0 and then Ent.Origin (2) = 2,
+              "second origin");
+         elsif K = 2 then
+            Assert (Ent.Origin (1) = 2 and then Ent.Origin (2) = 0,
+              "third origin");
+         else
+            Addr3 := Ent.Addr;
+            Assert (Ent.Origin (1) = 2 and then Ent.Origin (2) = 2,
+              "fourth origin");
+         end if;
+      end loop;
+      Hd5_Spot.Chunks.Next_Chunk (Cur, Idx, Ent, Done, Error);
+      Assert (Error = None and then Done, "cursor exhausted");
+      Hd5_Spot.Stream_File.Read_At (H, Addr0, Got, Error);
       Assert (Error = None, "first chunk read");
       Assert (Got (1 .. 16) =
         [1, 0, 0, 0, 2, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0],
         "first chunk bytes");
-      Hd5_Spot.Stream_File.Read_At
-        (H, Plan.Entries (4).Addr, Got, Error);
+      Hd5_Spot.Stream_File.Read_At (H, Addr3, Got, Error);
       Assert (Error = None, "last chunk read");
       Assert (Got (1 .. 16) =
         [11, 0, 0, 0, 12, 0, 0, 0, 15, 0, 0, 0, 16, 0, 0, 0],
@@ -1306,7 +1323,10 @@ package body Writer_Cases is
       Hdr_Total : Natural;
       Addr : File_Offset;
       View : Dataset_View;
-      Plan : Chunk_Plan;
+      Cur  : Hd5_Spot.Chunks.Cursor;
+      Ent  : Chunk_Entry;
+      Done : Boolean;
+      Idx  : Unsigned_64;
       Stored : Byte_Buffer (1 .. Buffer_Index (Max_Stored_Chunk));
       Decomp : Byte_Buffer (1 .. Buffer_Index (Max_Read_Chunk));
       Error : Error_Kind;
@@ -1336,23 +1356,23 @@ package body Writer_Cases is
            Super.Size_Of_Lengths, View, Error);
          Assert (Error = None, "filter locate " & Path);
          Assert (View.Is_Filtered, "filtered view " & Path);
-         Hd5_Spot.Groups.Resolve_Chunk_List
-           (H, View, Super.Size_Of_Offsets, Super.Size_Of_Lengths, Plan, Error);
-         Assert (Error = None, "filter chunk list " & Path);
-         Assert (Plan.Count = 4, "four filtered chunks " & Path);
-         for E in 1 .. Plan.Count loop
-            Assert (Plan.Entries (E).Stored_Size /= 0
-              and then Plan.Entries (E).Stored_Size <=
-                Unsigned_32 (Max_Stored_Chunk),
+         Hd5_Spot.Chunks.Open
+           (H, View, Super.Size_Of_Offsets, Super.Size_Of_Lengths, Cur, Error);
+         Assert (Error = None, "filter cursor " & Path);
+         for E in 1 .. 4 loop
+            Hd5_Spot.Chunks.Next_Chunk (Cur, Idx, Ent, Done, Error);
+            Assert (Error = None and then not Done,
+              "filtered chunk " & Path);
+            Assert (Ent.Stored_Size /= 0
+              and then Ent.Stored_Size <= Unsigned_64 (Max_Stored_Chunk),
               "stored size in range " & Path);
             Hd5_Spot.Stream_File.Read_At
-              (H, Plan.Entries (E).Addr,
-               Stored (1 .. Buffer_Index
-                 (Natural (Plan.Entries (E).Stored_Size))), Error);
+              (H, Ent.Addr,
+               Stored (1 .. Buffer_Index (Natural (Ent.Stored_Size))), Error);
             Assert (Error = None, "stored read " & Path);
             Hd5_Spot.Filters.Decompress_Chunk
-              (Stored, Natural (Plan.Entries (E).Stored_Size),
-               Decomp, Natural (Plan.Chunk_Bytes),
+              (Stored, Natural (Ent.Stored_Size),
+               Decomp, Natural (View.Chunk_Bytes),
                View.Has_Shuffle, View.Has_Deflate,
                View.Datatype.Elem_Size, Error);
             Assert (Error = None, "decompress " & Path);
@@ -1360,9 +1380,9 @@ package body Writer_Cases is
                for C in 0 .. 1 loop
                   declare
                      Row : constant Unsigned_64 :=
-                       Plan.Entries (E).Origin (1) + Unsigned_64 (R);
+                       Ent.Origin (1) + Unsigned_64 (R);
                      Col : constant Unsigned_64 :=
-                       Plan.Entries (E).Origin (2) + Unsigned_64 (C);
+                       Ent.Origin (2) + Unsigned_64 (C);
                      Idx : constant Natural :=
                        Natural (Row * 4 + Col) * 4;
                   begin

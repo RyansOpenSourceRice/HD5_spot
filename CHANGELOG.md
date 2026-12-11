@@ -5,6 +5,75 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-11
+
+### Added
+
+- Streaming chunk cursor (`Hd5_Spot.Chunks`): `Open_Chunks`,
+  `Next_Chunk`, `Find_Chunk`, and `Total`, with no chunk-count cap.
+  One index node/page and (for filtered data) one logical chunk are
+  held in memory; chunks are produced in row-major index order and
+  holes are reported as undefined entries.
+- Version-1 B-tree chunk indexes at any depth (default/earliest
+  format), including internal-node descent, in-order leaves, and
+  layout v4/v5 index type 0.
+- Implicit chunk index (layout index type 2): contiguous full chunks
+  from the layout address, unfiltered and exact-division only.
+- Fixed Array paging: the FADB page-init bitmap, per-page entries,
+  and per-page checksums, in addition to the existing unpaged form;
+  any entry count within the documented 64 KiB page bound.
+- Extensible Array reads: `EAHD`, `EAIB`, `EASB`, and `EADB`,
+  including the doubling-table geometry, secondary blocks, and
+  paged data blocks with continuously numbered page-init bits.
+- v2 B-tree chunk indexes (file types 10 unfiltered / 11 filtered),
+  reusing the version-2 B-tree node parser; record size/widths are
+  derived from the header.
+- Partial-edge chunks: chunk dimensions need not divide the
+  dataspace dimensions; the last chunk in a dimension is copied
+  through its valid extent, for filtered and unfiltered chunks.
+- Sparse chunks and fill values: fill-value message 0x0005 v2/v3 is
+  parsed; unwritten chunks emit the fill value (zero by default) and
+  ambiguous fill forms fail only if a hole is actually read.
+- Unfiltered chunks above 1 MiB stream in bounded segments;
+  filtered chunks keep the existing 1 MiB logical / stored caps.
+- `Hd5_Spot.Dataset_Stream.Read`: a reusable row-major streaming
+  reader with a caller sink, used by `read_dataset`.
+- AUnit suite `Chunk_Index` (7 routines): multi-level v1 nodes,
+  paged FA prefix/bitmap/entries, EA header/entry decoding, v2 B-tree
+  chunk records, implicit cursor, and partial-edge math. Total AUnit
+  routines: 88.
+- E2E oracle (110 checks): default multi-level v1 tree, paged Fixed
+  Array, Extensible Array with secondary/paged blocks, v2 B-tree
+  chunk index, filtered and unfiltered partial edges, sparse
+  non-zero fill, unfiltered >1 MiB chunks, and corrupted FA/EA/BT2
+  index headers, each compared byte-for-byte with h5py.
+- Proof: flow 549 checks, Silver 3,466 checks, zero unproved, peak
+  engine RSS 3.1 GiB under the 6 GiB cap.
+
+### Changed
+
+- Chunked reads are streaming-only. `Groups.Resolve_Chunk_List`,
+  `Groups.Resolve_Single_Chunk`, `Dataset.Chunk_Plan`,
+  `Dataset.Chunk_Array`, `Dataset.Parse_Chunk_Node`, and
+  `Dataset.Parse_Single_Chunk_Node` were removed (pre-1.0 API).
+- `Dataset_View` now carries current and maximum dimensions,
+  unlimited flags, fill info, Unsigned_64 chunk counts, and the new
+  index kinds. `Chunk_Entry` carries the origin, logical byte
+  extent, stored size, filter mask, and defined flag.
+- Extensible Array byte validation is SPARK-On; the doubling-table
+  geometry, page placement, and page-bit numbering live in the
+  SPARK-Off cursor. Fixed Array and v1/v2 B-tree decoders stay
+  SPARK-On.
+- The C ABI is unchanged; `hd5_read_at` remains the raw-offset
+  primitive.
+
+### Out of scope (tracked in ROADMAP.md)
+
+- Dense/fractal-heap writes; filtered fractal heaps; compact
+  datasets; shared header messages; old-style group streaming above
+  256 links; writer multi-leaf/partial-edge/streaming chunked writes;
+  big-endian/compound/string values.
+
 ## [0.12.0] - 2026-12-10
 
 ### Added

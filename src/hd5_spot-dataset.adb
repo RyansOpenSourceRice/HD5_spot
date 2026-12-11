@@ -28,22 +28,157 @@ package body Hd5_Spot.Dataset is
       return R;
    end Get_LE_Var;
 
-   --  Second half of Locate, split out so each verification condition
-   --  stays small and the prover stays fast. The runtime guard in
-   --  Locate discharges this precondition; everything below reasons
-   --  only about these inputs.
+   --  All-ones value for a Size-of-Lengths field; HDF5 writes this
+   --  maximum dimension for an unlimited dataspace dimension.
+   function All_Ones (Width : Natural) return Unsigned_64 is
+     (if Width >= 8 then Unsigned_64'Last
+      elsif Width = 0 then 0
+      else Shift_Left (Unsigned_64 (1), 8 * Width) - 1);
+
+   function Grid_Count
+     (Dims : Dim_Array; Chunk_Dims : Dim_Array; Rank : Natural)
+      return Unsigned_64
+   is
+      R : Unsigned_64 := 1;
+   begin
+      if Rank not in 1 .. Max_Dims then
+         return 0;
+      end if;
+      for D in 1 .. Max_Dims loop
+         exit when D > Rank;
+         declare
+            CD : constant Unsigned_64 := Chunk_Dims (D);
+            DM : constant Unsigned_64 := Dims (D);
+         begin
+            if CD = 0 then
+               return 0;
+            end if;
+            if DM = 0 then
+               return 0;
+            end if;
+            declare
+               G : constant Unsigned_64 := (DM - 1) / CD + 1;
+            begin
+               if R = 0 then
+                  return 0;
+               end if;
+               if G = 0 then
+                  return 0;
+               end if;
+               if G > Unsigned_64'Last / R then
+                  return Unsigned_64'Last;
+               end if;
+               R := R * G;
+            end;
+         end;
+      end loop;
+      return R;
+   end Grid_Count;
+
+   function Chunk_Logical_Bytes
+     (View : Dataset_View; Origin : Dim_Array) return Unsigned_64
+   is
+      R : Unsigned_64 := 1;
+      E : constant Natural := View.Datatype.Elem_Size;
+   begin
+      if View.Rank not in 1 .. Max_Dims or else E not in 1 | 2 | 4 | 8 then
+         return 0;
+      end if;
+      for D in 1 .. Max_Dims loop
+         exit when D > View.Rank;
+         declare
+            DM : constant Unsigned_64 := View.Dims (D);
+            CD : constant Unsigned_64 := View.Chunk_Dims (D);
+            OG : constant Unsigned_64 := Origin (D);
+         begin
+            if CD = 0 then
+               return 0;
+            end if;
+            if OG >= DM then
+               return 0;
+            end if;
+            declare
+               Avail : constant Unsigned_64 := DM - OG;
+               Ext   : constant Unsigned_64 :=
+                 (if CD < Avail then CD else Avail);
+            begin
+               if R = 0 then
+                  return 0;
+               end if;
+               if Ext > Unsigned_64'Last / R then
+                  return 0;
+               end if;
+               R := R * Ext;
+            end;
+         end;
+      end loop;
+      if R > Unsigned_64'Last / Unsigned_64 (E) then
+         return 0;
+      end if;
+      return R * Unsigned_64 (E);
+   end Chunk_Logical_Bytes;
+
+   function Linear_Index
+     (View : Dataset_View; Origin : Dim_Array) return Unsigned_64
+   is
+      Idx    : Unsigned_64 := 0;
+      Stride : Unsigned_64 := 1;
+   begin
+      if View.Rank not in 1 .. Max_Dims then
+         return 0;
+      end if;
+      for K in 1 .. View.Rank loop
+         declare
+            D  : constant Natural := View.Rank + 1 - K;
+            CD : constant Unsigned_64 := View.Chunk_Dims (D);
+            DM : constant Unsigned_64 := View.Dims (D);
+         begin
+            if CD = 0 then
+               return 0;
+            end if;
+            if DM = 0 then
+               return 0;
+            end if;
+            declare
+               G : constant Unsigned_64 := (DM - 1) / CD + 1;
+            begin
+               if Stride = 0 then
+                  return 0;
+               end if;
+               if G = 0 then
+                  return 0;
+               end if;
+               if (Origin (D) / CD) > Unsigned_64'Last / Stride then
+                  return 0;
+               end if;
+               Idx := Idx + (Origin (D) / CD) * Stride;
+               if G > Unsigned_64'Last / Stride then
+                  return 0;
+               end if;
+               Stride := Stride * G;
+            end;
+         end;
+      end loop;
+      return Idx;
+   end Linear_Index;
+
+   --  Second half of Locate for contiguous layouts, split out so each
+   --  verification condition stays small and the prover stays fast.
    procedure Finish_Locate
      (Rank      : Natural;
       Dims      : Dim_Array;
+      Max_Dims_Arr : Dim_Array;
+      Unlimited : Bool_Array;
       D_Class   : Unsigned_8;
       D_Size    : Natural;
       D_BE      : Boolean;
       Data_Addr : Unsigned_64;
+      Fill      : Fill_Info;
       View      : out Dataset_View;
       Error     : out Error_Kind)
    with
      Pre => Rank in 1 .. Max_Dims
-       and then D_Size /= 0
+       and then D_Size in 1 | 2 | 4 | 8
        and then (D_Class = Class_Fixed_Point
                  or else D_Class = Class_Floating)
    is
@@ -51,15 +186,17 @@ package body Hd5_Spot.Dataset is
       Data_Len : Unsigned_64;
    begin
       View :=
-        (Rank        => 0,
-         Dims        => [others => 0],
+        (Rank        => Rank,
+         Dims        => Dims,
+         Max_Dims_Arr => Max_Dims_Arr,
+         Unlimited   => Unlimited,
          Total_Elems => 0,
          Datatype    =>
-           (Class_Code => 16#FF#, Elem_Size => 1, Big_Endian => True),
-         Data_Offset => 0,
+           (Class_Code => D_Class, Elem_Size => D_Size,
+            Big_Endian => False),
+         Data_Offset => Data_Addr,
          Data_Size   => 0,
          Is_Chunked  => False,
-         Chunk_Btree => 0,
          Chunk_Dims  => [others => 0],
          Is_Filtered => False,
          Has_Shuffle => False,
@@ -70,7 +207,8 @@ package body Hd5_Spot.Dataset is
          Chunk_Count => 0,
          Chunk_Bytes => 0,
          Single_Stored => 0,
-         Layout_Version => 0);
+         Layout_Version => 0,
+         Fill        => Fill);
       Error := Unsupported;
 
       if D_BE then
@@ -96,37 +234,12 @@ package body Hd5_Spot.Dataset is
          return;
       end if;
 
-      View :=
-        (Rank        => Rank,
-         Dims        => Dims,
-         Total_Elems => Total,
-         Datatype    =>
-           (Class_Code => D_Class, Elem_Size => D_Size,
-            Big_Endian => False),
-         Data_Offset => Data_Addr,
-         Data_Size   => Data_Len,
-         Is_Chunked  => False,
-         Chunk_Btree => 0,
-         Chunk_Dims  => [others => 0],
-         Is_Filtered => False,
-         Has_Shuffle => False,
-         Has_Deflate => False,
-         Chunk_Index => Index_None,
-         Index_Addr  => 0,
-         Index_Page_Bits => 0,
-         Chunk_Count => 0,
-         Chunk_Bytes => 0,
-         Single_Stored => 0,
-         Layout_Version => 0);
+      View.Total_Elems := Total;
+      View.Data_Size := Data_Len;
       Error := None;
    end Finish_Locate;
 
-   --  Filter pipeline message body (type 0x000B, version 1):
-   --  ver(1) count(1) reserved(6) then per-filter id(2) namelen(2)
-   --  flags(2) ncd(2) name(padded to 8) cd(4*ncd, padded to 8).
-   --  Only shuffle (2) and deflate (1) in shuffle-then-deflate
-   --  order, flags 0/1, empty or standard names, deflate 0..9,
-   --  shuffle size equal to the element size.
+   --  Filter pipeline parser (kept verbatim from the v0.6.x reader).
    procedure Parse_Filter_Pipeline
      (Buf         : Byte_Buffer;
       Msg_Pos     : Buffer_Index;
@@ -341,23 +454,24 @@ package body Hd5_Spot.Dataset is
       Error := None;
    end Parse_Filter_Pipeline;
 
-   --  Chunked validation: chunk dims must divide the dataset dims
-   --  exactly (no partial edges) with at most Max_Chunks chunks, and
-   --  the trailing layout dim must equal the element size. Filtered
-   --  chunks (shuffle/deflate) additionally cap the logical chunk at
-   --  Max_Read_Chunk for bounded decompression. Shapes needing more
-   --  chunks or partial edges refuse here with Unsupported (no I/O,
-   --  never a misread).
+   --  Chunked validation. Chunk dimensions are 1 .. the dataspace
+   --  dimension; they need not divide it (the last chunk is partial).
+   --  The chunk count is product(ceil(dim/chunk)) with no fixed cap.
+   --  Filtered chunks must fit Max_Read_Chunk because decompression is
+   --  whole-chunk; unfiltered chunks stream in segments and may be
+   --  larger. Index-kind-specific cross-checks happen in Chunks.
    procedure Finish_Chunked_Locate
      (Rank       : Natural;
       Dims       : Dim_Array;
+      Max_Dims_Arr : Dim_Array;
+      Unlimited  : Bool_Array;
       D_Class    : Unsigned_8;
       D_Size     : Natural;
       D_BE       : Boolean;
       Index      : Chunk_Index_Kind;
       Index_Addr : Unsigned_64;
       Page_Bits  : Natural;
-      Single_Stored : Unsigned_32;
+      Single_Stored : Unsigned_64;
       Layout_Ver : Natural;
       Dim_Count  : Natural;
       C_Dims     : Dim_Array;
@@ -365,77 +479,66 @@ package body Hd5_Spot.Dataset is
       F_Filtered : Boolean;
       F_Shuffle  : Boolean;
       F_Deflate  : Boolean;
+      Fill       : Fill_Info;
       View       : out Dataset_View;
       Error      : out Error_Kind)
+   with
+     Pre => Rank in 1 .. Max_Dims
+       and then D_Size in 1 | 2 | 4 | 8
+       and then (D_Class = Class_Fixed_Point
+                 or else D_Class = Class_Floating)
    is
       Total       : Unsigned_64 := 1;
       Chunk_Elems : Unsigned_64 := 1;
-      Num_Chunks  : Unsigned_64 := 1;
-      Data_Len    : Unsigned_64;
       Chunk_Bytes : Unsigned_64;
-      Stored      : Unsigned_32 := Single_Stored;
+      Data_Len    : Unsigned_64;
+      Grid        : Unsigned_64;
+      Stored      : Unsigned_64 := Single_Stored;
    begin
       View :=
-        (Rank        => 0,
-         Dims        => [others => 0],
+        (Rank        => Rank,
+         Dims        => Dims,
+         Max_Dims_Arr => Max_Dims_Arr,
+         Unlimited   => Unlimited,
          Total_Elems => 0,
          Datatype    =>
-           (Class_Code => 16#FF#, Elem_Size => 1, Big_Endian => True),
+           (Class_Code => D_Class, Elem_Size => D_Size,
+            Big_Endian => False),
          Data_Offset => 0,
          Data_Size   => 0,
          Is_Chunked  => False,
-         Chunk_Btree => 0,
-         Chunk_Dims  => [others => 0],
+         Chunk_Dims  => C_Dims,
          Is_Filtered => False,
          Has_Shuffle => False,
          Has_Deflate => False,
-         Chunk_Index => Index_None,
-         Index_Addr  => 0,
-         Index_Page_Bits => 0,
+         Chunk_Index => Index,
+         Index_Addr  => Index_Addr,
+         Index_Page_Bits => Page_Bits,
          Chunk_Count => 0,
          Chunk_Bytes => 0,
-         Single_Stored => 0,
-         Layout_Version => 0);
+         Single_Stored => Single_Stored,
+         Layout_Version => Layout_Ver,
+         Fill        => Fill);
       Error := Unsupported;
 
       if D_BE then
          return;
       end if;
-      if Rank not in 1 .. Max_Dims then
-         return;
-      end if;
       if Dim_Count /= Rank + 1 then
-         return;
-      end if;
-      if D_Size not in 1 | 2 | 4 | 8 then
          return;
       end if;
       if C_Elem /= D_Size then
          return;
       end if;
+
       for D in 1 .. Max_Dims loop
          exit when D > Rank;
          if Dims (D) = 0
            or else C_Dims (D) = 0
            or else C_Dims (D) > Dims (D)
-           or else Dims (D) mod C_Dims (D) /= 0
          then
             return;
          end if;
-         declare
-            G : constant Unsigned_64 := Dims (D) / C_Dims (D);
-         begin
-            if G = 0 or else G > Unsigned_64 (Max_Chunks) then
-               return;
-            end if;
-            if Num_Chunks > Unsigned_64 (Max_Chunks) / G then
-               return;
-            end if;
-            Num_Chunks := Num_Chunks * G;
-            if Num_Chunks > Unsigned_64 (Max_Chunks) then
-               return;
-            end if;
-         end;
          if Total > Unsigned_64'Last / Dims (D) then
             return;
          end if;
@@ -446,31 +549,25 @@ package body Hd5_Spot.Dataset is
          Chunk_Elems := Chunk_Elems * C_Dims (D);
       end loop;
 
-      if Chunk_Elems = 0 or else Total mod Chunk_Elems /= 0 then
+      if Chunk_Elems = 0
+        or else Chunk_Elems > Unsigned_64'Last / Unsigned_64 (D_Size)
+      then
          return;
       end if;
-      if Total / Chunk_Elems /= Num_Chunks then
-         return;
-      end if;
+      Chunk_Bytes := Chunk_Elems * Unsigned_64 (D_Size);
       if Total > Unsigned_64'Last / Unsigned_64 (D_Size) then
          return;
       end if;
       Data_Len := Total * Unsigned_64 (D_Size);
-      if Chunk_Elems > Unsigned_64'Last / Unsigned_64 (D_Size) then
+      Grid := Grid_Count (Dims, C_Dims, Rank);
+      if Grid = 0 or else Grid = Unsigned_64'Last then
          return;
       end if;
-      Chunk_Bytes := Chunk_Elems * Unsigned_64 (D_Size);
-      if Chunk_Bytes = 0
-        or else Chunk_Bytes > Unsigned_64 (Unsigned_32'Last)
-        or else Data_Len /= Num_Chunks * Chunk_Bytes
-      then
-         return;
-      end if;
+
       if F_Filtered then
-         if not F_Shuffle and then not F_Deflate then
-            return;
-         end if;
-         if Chunk_Bytes > Unsigned_64 (Max_Read_Chunk) then
+         if (not F_Shuffle and then not F_Deflate)
+           or else Chunk_Bytes > Unsigned_64 (Max_Read_Chunk)
+         then
             return;
          end if;
       else
@@ -479,464 +576,58 @@ package body Hd5_Spot.Dataset is
          end if;
       end if;
 
-      --  Index-specific checks. A single-chunk index describes
-      --  exactly one chunk; its filtered form carries the stored
-      --  size, the unfiltered form uses the logical size.
-      if Index not in Index_V1_Btree | Index_Single | Index_Fixed_Array
+      --  Index-specific checks. A single-chunk index describes the
+      --  whole (one-chunk) dataspace; the implicit index stores
+      --  full chunks contiguously at the layout address, so it needs
+      --  exact division and no filters.
+      if Index not in Index_Implicit | Index_V1_Btree | Index_Single
+        | Index_Fixed_Array | Index_Extensible_Array | Index_V2_Btree
       then
          return;
       end if;
-      if Num_Chunks > Unsigned_64 (Max_Chunks) then
-         return;
-      end if;
       if Index = Index_Single then
-         if Num_Chunks /= 1 then
+         if Grid /= 1 then
             return;
          end if;
          if F_Filtered then
             if Stored = 0
-              or else Unsigned_64 (Stored)
-                > Unsigned_64 (Max_Stored_Chunk)
+              or else Stored > Unsigned_64 (Max_Stored_Chunk)
             then
                return;
             end if;
          else
-            Stored := Unsigned_32 (Chunk_Bytes);
+            if Stored /= 0 then
+               return;
+            end if;
+            Stored := Chunk_Bytes;
          end if;
       end if;
+      if Index = Index_Implicit then
+         if F_Filtered then
+            return;
+         end if;
+         for D in 1 .. Max_Dims loop
+            exit when D > Rank;
+            if C_Dims (D) = 0 then
+               return;
+            end if;
+            if Dims (D) mod C_Dims (D) /= 0 then
+               return;
+            end if;
+         end loop;
+      end if;
 
-      View :=
-        (Rank        => Rank,
-         Dims        => Dims,
-         Total_Elems => Total,
-         Datatype    =>
-           (Class_Code => D_Class, Elem_Size => D_Size,
-            Big_Endian => False),
-         Data_Offset => 0,
-         Data_Size   => Data_Len,
-         Is_Chunked  => True,
-         Chunk_Btree => (if Index = Index_V1_Btree then Index_Addr else 0),
-         Chunk_Dims  => C_Dims,
-         Is_Filtered => F_Filtered,
-         Has_Shuffle => F_Shuffle,
-         Has_Deflate => F_Deflate,
-         Chunk_Index => Index,
-         Index_Addr  => Index_Addr,
-         Index_Page_Bits => Page_Bits,
-         Chunk_Count => Natural (Num_Chunks),
-         Chunk_Bytes => Chunk_Bytes,
-         Single_Stored => Stored,
-         Layout_Version => Layout_Ver);
+      View.Total_Elems := Total;
+      View.Data_Size := Data_Len;
+      View.Is_Chunked := True;
+      View.Is_Filtered := F_Filtered;
+      View.Has_Shuffle := F_Shuffle;
+      View.Has_Deflate := F_Deflate;
+      View.Chunk_Count := Grid;
+      View.Chunk_Bytes := Chunk_Bytes;
+      View.Single_Stored := Stored;
       Error := None;
    end Finish_Chunked_Locate;
-
-   procedure Parse_Single_Chunk_Node
-     (Buf        : Byte_Buffer;
-      Node_Pos   : Buffer_Index;
-      S_Off      : Natural;
-      Rank       : Natural;
-      Total_Size : Unsigned_64;
-      Data_Addr  : out File_Offset;
-      Error      : out Error_Kind)
-   is
-      Used       : Unsigned_16;
-      Key_Size   : Natural;
-      P          : Buffer_Index;
-      C_Size     : Unsigned_32;
-      F_Mask     : Unsigned_32;
-      Off        : Unsigned_64;
-      Child      : Unsigned_64;
-      Term_Size  : Unsigned_32;
-      Undefined  : Unsigned_64;
-   begin
-      Data_Addr := 0;
-      Error := Unsupported;
-
-      if S_Off /= 2 and then S_Off /= 4 and then S_Off /= 8 then
-         return;
-      end if;
-      if Rank not in 1 .. Max_Dims then
-         return;
-      end if;
-      if Total_Size = 0 or else Total_Size > Unsigned_64 (Unsigned_32'Last) then
-         return;
-      end if;
-
-      --  Header: TREE, type 1 (chunked), level 0, used 1.
-      if Buf (Node_Pos) /= Character'Pos ('T')
-        or else Buf (Node_Pos + 1) /= Character'Pos ('R')
-        or else Buf (Node_Pos + 2) /= Character'Pos ('E')
-        or else Buf (Node_Pos + 3) /= Character'Pos ('E')
-      then
-         return;
-      end if;
-      if Buf (Node_Pos + 4) /= 1 or else Buf (Node_Pos + 5) /= 0 then
-         return;
-      end if;
-      Used := Get_U16_LE (Buf, Node_Pos + 6);
-      if Used /= 1 then
-         return;
-      end if;
-
-      --  Key0: size(4) mask(4) offsets((Rank+1)*8), then child(S_Off).
-      Key_Size := 8 + (Rank + 1) * 8;
-      P := Node_Pos + 24;
-      C_Size := Get_U32_LE (Buf, P);
-      if Unsigned_64 (C_Size) /= Total_Size then
-         return;
-      end if;
-      F_Mask := Get_U32_LE (Buf, P + 4);
-      if F_Mask /= 0 then
-         return;
-      end if;
-      declare
-         Q : Buffer_Index := P + 8;
-      begin
-         for I in 0 .. 8 loop
-            exit when I > Rank;
-            --  Node_Pos + 8_191 <= Buf'Last (Pre), so every key
-            --  offset read stays inside the node buffer.
-            pragma Loop_Invariant (Q = Node_Pos + 32 + 8 * I);
-            Off := Get_U64_LE (Buf, Q);
-            if Off /= 0 then
-               return;
-            end if;
-            Q := Q + 8;
-         end loop;
-      end;
-      Child := Get_Offset_LE (Buf, P + Buffer_Index (Key_Size), S_Off);
-      if S_Off = 8 then
-         Undefined := Unsigned_64'Last;
-      elsif S_Off = 4 then
-         Undefined := 16#FFFF_FFFF#;
-      else
-         Undefined := 16#FFFF#;
-      end if;
-      if Child = Undefined then
-         return;
-      end if;
-      if Total_Size > Unsigned_64'Last - Child then
-         Error := Bad_Offset;
-         return;
-      end if;
-      --  Terminator Key1 must have size 0 (proves single entry).
-      Term_Size :=
-        Get_U32_LE (Buf, P + Buffer_Index (Key_Size + S_Off));
-      if Term_Size /= 0 then
-         return;
-      end if;
-
-      Data_Addr := Child;
-      Error := None;
-   end Parse_Single_Chunk_Node;
-
-   procedure Parse_Chunk_Node
-     (Buf      : Byte_Buffer;
-      Node_Pos : Buffer_Index;
-      S_Off    : Natural;
-      View     : Dataset_View;
-      Plan     : out Chunk_Plan;
-      Error    : out Error_Kind)
-   is
-      Used       : Unsigned_16;
-      Key_Size   : Natural;
-      Entry_Size : Natural;
-      P          : Buffer_Index;
-      C_Size     : Unsigned_32;
-      F_Mask     : Unsigned_32;
-      Child      : Unsigned_64;
-      Undefined  : Unsigned_64;
-      Elem_Size  : Natural;
-      Chunk_E    : Unsigned_64 := 1;
-      Expected   : Unsigned_64 := 1;
-      C_Bytes    : Unsigned_64;
-      Origin     : Dim_Array := [others => 0];
-      Prev       : Dim_Array := [others => 0];
-      Have_Prev  : Boolean := False;
-   begin
-      for I in Plan.Entries'Range loop
-         Plan.Entries (I) :=
-           (Origin => [others => 0], Addr => 0, Stored_Size => 0);
-      end loop;
-      Plan.Count := 0;
-      Plan.Chunk_Bytes := 0;
-      Error := Unsupported;
-
-      if S_Off /= 2 and then S_Off /= 4 and then S_Off /= 8 then
-         return;
-      end if;
-      if not View.Is_Chunked then
-         return;
-      end if;
-      if View.Rank not in 1 .. Max_Dims then
-         return;
-      end if;
-      Elem_Size := View.Datatype.Elem_Size;
-      if Elem_Size not in 1 | 2 | 4 | 8 then
-         return;
-      end if;
-      if View.Data_Size = 0 then
-         return;
-      end if;
-
-      --  Exact-division grid (defense: Locate already checked).
-      for D in 1 .. Max_Dims loop
-         exit when D > View.Rank;
-         if View.Chunk_Dims (D) = 0
-           or else View.Dims (D) = 0
-           or else View.Dims (D) mod View.Chunk_Dims (D) /= 0
-         then
-            return;
-         end if;
-         declare
-            G : constant Unsigned_64 :=
-              View.Dims (D) / View.Chunk_Dims (D);
-         begin
-            if G = 0 or else G > Unsigned_64 (Max_Chunks) then
-               return;
-            end if;
-            if Expected > Unsigned_64 (Max_Chunks) / G then
-               return;
-            end if;
-            Expected := Expected * G;
-         end;
-         if Chunk_E > Unsigned_64'Last / View.Chunk_Dims (D) then
-            return;
-         end if;
-         Chunk_E := Chunk_E * View.Chunk_Dims (D);
-      end loop;
-      if Expected not in 1 .. Unsigned_64 (Max_Chunks) then
-         return;
-      end if;
-      if Chunk_E = 0
-        or else Chunk_E > Unsigned_64'Last / Unsigned_64 (Elem_Size)
-      then
-         return;
-      end if;
-      C_Bytes := Chunk_E * Unsigned_64 (Elem_Size);
-      if C_Bytes = 0
-        or else C_Bytes > Unsigned_64 (Unsigned_32'Last)
-      then
-         return;
-      end if;
-      if C_Bytes > Unsigned_64'Last / Expected then
-         return;
-      end if;
-      if View.Data_Size /= Expected * C_Bytes then
-         return;
-      end if;
-      if View.Is_Filtered then
-         if not View.Has_Shuffle and then not View.Has_Deflate then
-            return;
-         end if;
-         if C_Bytes = 0
-           or else C_Bytes > Unsigned_64 (Max_Read_Chunk)
-         then
-            return;
-         end if;
-      else
-         if View.Has_Shuffle or else View.Has_Deflate then
-            return;
-         end if;
-      end if;
-
-      --  Header: TREE, type 1 (chunked), level 0 (single leaf).
-      if Buf (Node_Pos) /= Character'Pos ('T')
-        or else Buf (Node_Pos + 1) /= Character'Pos ('R')
-        or else Buf (Node_Pos + 2) /= Character'Pos ('E')
-        or else Buf (Node_Pos + 3) /= Character'Pos ('E')
-      then
-         return;
-      end if;
-      if Buf (Node_Pos + 4) /= 1 or else Buf (Node_Pos + 5) /= 0 then
-         return;
-      end if;
-      Used := Get_U16_LE (Buf, Node_Pos + 6);
-      if Used not in 1 .. Unsigned_16 (Max_Chunks) then
-         return;
-      end if;
-      if Unsigned_64 (Used) /= Expected then
-         return;
-      end if;
-
-      Key_Size := 8 + (View.Rank + 1) * 8;
-      Entry_Size := Key_Size + S_Off;
-      P := Node_Pos + 24;
-
-      for E in 1 .. Max_Chunks loop
-         pragma Loop_Invariant (P >= Node_Pos);
-         exit when E > Natural (Used);
-         --  Entry must fit (8 KiB prefix covers the max; this
-         --  check discharges every index below for the prover).
-         if P + Buffer_Index (Entry_Size) + 3 > Buf'Last then
-            Error := Truncated;
-            return;
-         end if;
-         C_Size := Get_U32_LE (Buf, P);
-         if View.Is_Filtered then
-            --  Stored (post-filter) size may exceed the logical chunk
-            --  when deflate expands incompressible data; libhdf5 keeps
-            --  mask zero and records the larger size, so accept the
-            --  compressBound headroom.
-            if C_Size = 0
-              or else Unsigned_64 (C_Size) > Unsigned_64 (Max_Stored_Chunk)
-            then
-               return;
-            end if;
-         else
-            if Unsigned_64 (C_Size) /= C_Bytes then
-               return;
-            end if;
-         end if;
-         F_Mask := Get_U32_LE (Buf, P + 4);
-         if F_Mask /= 0 then
-            return;
-         end if;
-         for D in 0 .. 8 loop
-            exit when D > View.Rank;
-            declare
-               Q   : constant Buffer_Index :=
-                 P + Buffer_Index (8 + D * 8);
-               Off : constant Unsigned_64 := Get_U64_LE (Buf, Q);
-            begin
-               if D < View.Rank then
-                  if View.Chunk_Dims (D + 1) = 0 then
-                     return;
-                  end if;
-                  if Off >= View.Dims (D + 1)
-                    or else Off mod View.Chunk_Dims (D + 1) /= 0
-                  then
-                     return;
-                  end if;
-                  Origin (D + 1) := Off;
-               else
-                  if Off /= 0 then
-                     return;
-                  end if;
-               end if;
-            end;
-         end loop;
-         for D in View.Rank + 1 .. Max_Dims loop
-            Origin (D) := 0;
-         end loop;
-         --  Sorted strictly increasing (B-tree order, no duplicates).
-         if Have_Prev then
-            declare
-               Greater : Boolean := False;
-               Less    : Boolean := False;
-            begin
-               for D in 1 .. Max_Dims loop
-                  exit when D > View.Rank;
-                  if Origin (D) > Prev (D) then
-                     Greater := True;
-                     exit;
-                  elsif Origin (D) < Prev (D) then
-                     Less := True;
-                     exit;
-                  end if;
-               end loop;
-               if Less or else not Greater then
-                  return;
-               end if;
-            end;
-         end if;
-         Child := Get_Offset_LE (Buf, P + Buffer_Index (Key_Size), S_Off);
-         if S_Off = 8 then
-            Undefined := Unsigned_64'Last;
-         elsif S_Off = 4 then
-            Undefined := 16#FFFF_FFFF#;
-         else
-            Undefined := 16#FFFF#;
-         end if;
-         if Child = Undefined then
-            return;
-         end if;
-         declare
-            Stored : constant Unsigned_64 := Unsigned_64 (C_Size);
-         begin
-            if Stored = 0 or else Stored > Unsigned_64'Last - Child then
-               Error := Bad_Offset;
-               return;
-            end if;
-            --  No overlapping chunk storage (corrupt maps refuse).
-            --  Stored regions must not overlap (filtered sizes vary).
-            for J in 1 .. Max_Chunks loop
-               exit when J >= E;
-               declare
-                  A : constant Unsigned_64 := Plan.Entries (J).Addr;
-                  B : constant Unsigned_64 :=
-                    Unsigned_64 (Plan.Entries (J).Stored_Size);
-               begin
-                  if B = 0 then
-                     return;
-                  end if;
-                  if not (Child + Stored <= A or else A + B <= Child)
-                  then
-                     return;
-                  end if;
-               end;
-            end loop;
-         end;
-         Plan.Entries (E) :=
-           (Origin => Origin, Addr => Child,
-            Stored_Size => C_Size);
-         Prev := Origin;
-         Have_Prev := True;
-         P := P + Buffer_Index (Entry_Size);
-      end loop;
-
-      --  Terminator key must have size 0 (proves single node).
-      if P + 3 > Buf'Last then
-         Error := Truncated;
-         return;
-      end if;
-      if Get_U32_LE (Buf, P) /= 0 then
-         return;
-      end if;
-
-      Plan.Count := Natural (Used);
-      Plan.Chunk_Bytes := C_Bytes;
-      Error := None;
-   end Parse_Chunk_Node;
-
-   procedure Next_Segment
-     (Cur     : in out Read_Cursor;
-      Want    : Natural;
-      Seg_Offset : out File_Offset;
-      Len     : out Natural;
-      Error   : out Error_Kind)
-   is
-      Take : Unsigned_64;
-   begin
-      Seg_Offset := 0;
-      Len := 0;
-      Error := Truncated;
-
-      if Cur.Remaining = 0 then
-         return;
-      end if;
-
-      --  Take = min (Remaining, Want); both sides fit in Natural here:
-      --  Remaining can exceed Natural'Last only when the caller queued
-      --  a multi-gibibyte range, so clamp through Unsigned_64 first.
-      if Cur.Remaining <= Unsigned_64 (Want) then
-         Take := Cur.Remaining;
-      else
-         Take := Unsigned_64 (Want);
-      end if;
-
-      --  Guard the offset advance against 64-bit wrap.
-      if Take > Unsigned_64'Last - Cur.Next_At then
-         Error := Bad_Offset;
-         return;
-      end if;
-
-      Seg_Offset := Cur.Next_At;
-      Len := Natural (Take);
-      Cur.Next_At := Cur.Next_At + Take;
-      Cur.Remaining := Cur.Remaining - Take;
-      Error := None;
-   end Next_Segment;
 
    procedure Locate
      (Buf     : Byte_Buffer;
@@ -953,6 +644,8 @@ package body Hd5_Spot.Dataset is
       M_Size    : Unsigned_16;
       Rank      : Natural := 0;
       Dims      : Dim_Array := [others => 0];
+      Max_Dims_Arr : Dim_Array := [others => 0];
+      Unlimited : Bool_Array := [others => False];
       Slots     : Natural;
       Need      : Natural;
       D_Class   : Unsigned_8 := 16#FF#;
@@ -969,26 +662,27 @@ package body Hd5_Spot.Dataset is
       F_Filtered : Boolean := False;
       F_Shuffle  : Boolean := False;
       F_Deflate  : Boolean := False;
-      Chunk_Btree  : Unsigned_64 := 0;
       Dim_Count    : Natural := 0;
       C_Dims       : Dim_Array := [others => 0];
       C_Elem       : Natural := 0;
       Idx_Kind     : Chunk_Index_Kind := Index_None;
       Idx_Addr     : Unsigned_64 := 0;
       Idx_Page_Bits : Natural := 0;
-      Single_Stored : Unsigned_32 := 0;
+      Single_Stored : Unsigned_64 := 0;
       Layout_Ver   : Natural := 0;
+      Fill         : Fill_Info := Default_Fill;
    begin
       View :=
         (Rank        => 0,
          Dims        => [others => 0],
+         Max_Dims_Arr => [others => 0],
+         Unlimited   => [others => False],
          Total_Elems => 0,
          Datatype    =>
            (Class_Code => 16#FF#, Elem_Size => 1, Big_Endian => True),
          Data_Offset => 0,
          Data_Size   => 0,
          Is_Chunked  => False,
-         Chunk_Btree => 0,
          Chunk_Dims  => [others => 0],
          Is_Filtered => False,
          Has_Shuffle => False,
@@ -999,7 +693,8 @@ package body Hd5_Spot.Dataset is
          Chunk_Count => 0,
          Chunk_Bytes => 0,
          Single_Stored => 0,
-         Layout_Version => 0);
+         Layout_Version => 0,
+         Fill        => Default_Fill);
       Error := Bad_Version;
 
       --  Object header v1 prefix is 16 bytes: version(1)
@@ -1024,11 +719,6 @@ package body Hd5_Spot.Dataset is
          pragma Loop_Invariant (P <= Hdr_Pos + 16 + 1_032 * (M - 1));
          exit when M > Natural (Msg_Count);
          --  Message header: type(2) size(2) flags(1) reserved(3).
-         --  Two-stage bound: 8 bytes for the header, then the whole
-         --  body must fit the chunk we were given. Every body read
-         --  below stays inside P + 8 .. P + 8 + M_Size - 1.
-         --  Written addition-first: no step can overflow because
-         --  Buffer_Index leaves Max_Chunk_Size headroom.
          if P + 7 > Buf'Last then
             Error := Truncated;
             return;
@@ -1037,8 +727,6 @@ package body Hd5_Spot.Dataset is
          M_Size := Get_U16_LE (Buf, P + 2);
 
          if M_Size > 1_024 then
-            --  Out-of-scope message (the supported attribute subset
-            --  is far below 1 KiB); refuse rather than skip.
             Error := Unsupported;
             return;
          end if;
@@ -1049,10 +737,8 @@ package body Hd5_Spot.Dataset is
 
          if M_Type = Msg_Dataspace then
             --  v1: ver(1) ndims(1) flags(1) res(5) then S_Len-sized
-            --  dims (all current, then all maxima); permutation
-            --  indices change element order and stay Unsupported.
-            --  v2 drops the permutation index and adds a type byte:
-            --  ver(1) ndims(1) flags(1) type(1), only simple (1).
+            --  dims (all current, then all maxima when bit 0 is set).
+            --  v2 drops the permutation index and adds a type byte.
             if Natural (M_Size) >= 4 then
                declare
                   Ver    : constant Unsigned_8 := Buf (P + 8);
@@ -1060,45 +746,66 @@ package body Hd5_Spot.Dataset is
                   Sp_Flg : constant Unsigned_8 := Buf (P + 10);
                   Sp_Type : constant Unsigned_8 := Buf (P + 11);
                   Body_Hdr : Natural := 0;
+                  Max_Present : Boolean := False;
                   Valid  : Boolean := False;
                begin
                   if Ver = 1 and then Natural (M_Size) >= 8 then
                      Body_Hdr := 8;
+                     Max_Present := (Sp_Flg and 16#01#) /= 0;
                      Valid := D_Num in 1 .. Max_Dims
                        and then (Sp_Flg and 16#02#) = 0;
                   elsif Ver = 2 then
                      Body_Hdr := 4;
+                     Max_Present := (Sp_Flg and 16#01#) /= 0;
                      Valid := Sp_Type = 1
                        and then D_Num in 1 .. Max_Dims;
                   end if;
                   if Valid then
-                     Slots :=
-                       D_Num * (if (Sp_Flg and 16#01#) /= 0 then 2
-                                else 1);
-                     Need := Body_Hdr + Slots * S_Len;
-                     if Natural (M_Size) >= Need then
-                        Rank := D_Num;
-                        for D in 1 .. Max_Dims loop
-                           exit when D > D_Num;
-                           declare
-                              Off : constant Natural :=
-                                8 + Body_Hdr + (D - 1) * S_Len;
-                              Q   : constant Buffer_Index :=
-                                P + Buffer_Index (Off);
-                           begin
-                              Dims (D) :=
-                                Get_Offset_LE (Buf, Q, S_Len);
-                           end;
-                        end loop;
-                        Have_Space := True;
-                     end if;
+                     declare
+                        Slot_Count : constant Natural :=
+                          (if Max_Present then 2 else 1);
+                     begin
+                        Slots := D_Num * Slot_Count;
+                        Need := Body_Hdr + Slots * S_Len;
+                        if Natural (M_Size) >= Need then
+                           Rank := D_Num;
+                           for D in 1 .. Max_Dims loop
+                              exit when D > D_Num;
+                              declare
+                                 Off : constant Natural :=
+                                   8 + Body_Hdr + (D - 1) * S_Len;
+                                 Q   : constant Buffer_Index :=
+                                   P + Buffer_Index (Off);
+                              begin
+                                 Dims (D) :=
+                                   Get_Offset_LE (Buf, Q, S_Len);
+                                 if Max_Present then
+                                    declare
+                                       MOff : constant Natural :=
+                                         8 + Body_Hdr
+                                         + D_Num * S_Len
+                                         + (D - 1) * S_Len;
+                                       MQ : constant Buffer_Index :=
+                                         P + Buffer_Index (MOff);
+                                    begin
+                                       Max_Dims_Arr (D) :=
+                                         Get_Offset_LE (Buf, MQ, S_Len);
+                                    end;
+                                 else
+                                    Max_Dims_Arr (D) := Dims (D);
+                                 end if;
+                                 Unlimited (D) :=
+                                   Max_Dims_Arr (D) = All_Ones (S_Len);
+                              end;
+                           end loop;
+                           Have_Space := True;
+                        end if;
+                     end;
                   end if;
                end;
             end if;
          elsif M_Type = Msg_Datatype then
             --  class+ver(1) bits(3) size(4): fixed(0)/float(1) only.
-            --  Raw is range-checked before converting to Natural:
-            --  a raw dimension size above Natural'Last must not raise.
             if M_Size >= 8 then
                D_Class := Buf (P + 8) and 16#0F#;
                declare
@@ -1114,6 +821,79 @@ package body Hd5_Spot.Dataset is
                then
                   Have_Type := True;
                end if;
+            end if;
+         elsif M_Type = Msg_Fill_Value then
+            --  Fill value: version 2 (alloc, fill time, defined,
+            --  INT32 size, value) or version 3 (flags, UINT32 size,
+            --  value). The library default is zero bytes; an
+            --  unparsable form stays Unknown and is only fatal if a
+            --  hole is actually read.
+            if M_Size >= 1 then
+               declare
+                  Ver : constant Unsigned_8 := Buf (P + 8);
+                  Known : Boolean := False;
+                  Defined : Boolean := False;
+                  FLen : Natural := 0;
+                  FBuf : Fill_Array := [others => 0];
+               begin
+                  if Ver = 3 and then M_Size >= 2 then
+                     declare
+                        Flags : constant Unsigned_8 := Buf (P + 9);
+                     begin
+                        if (Flags and 16#10#) /= 0 then
+                           Known := False;
+                        elsif (Flags and 16#20#) /= 0 then
+                           if M_Size >= 6 then
+                              declare
+                                 Raw : constant Unsigned_32 :=
+                                   Get_U32_LE (Buf, P + 10);
+                              begin
+                                 if Raw = Unsigned_32 (D_Size)
+                                   and then Raw <= Unsigned_32 (Max_Fill_Bytes)
+                                   and then Natural (M_Size) >= 6 + Natural (Raw)
+                                 then
+                                    FLen := Natural (Raw);
+                                    for I in 1 .. FLen loop
+                                       FBuf (I) := Buf (P + 14
+                                         + Buffer_Index (I) - 1);
+                                    end loop;
+                                    Defined := True;
+                                    Known := True;
+                                 end if;
+                              end;
+                           end if;
+                        else
+                           Defined := False;
+                           Known := True;
+                        end if;
+                     end;
+                  elsif Ver = 2 and then M_Size >= 4 then
+                     if Buf (P + 11) = 0 then
+                        Defined := False;
+                        Known := True;
+                     elsif M_Size >= 8 then
+                        declare
+                           Raw : constant Unsigned_32 :=
+                             Get_U32_LE (Buf, P + 12);
+                        begin
+                           if Raw = Unsigned_32 (D_Size)
+                             and then Raw <= Unsigned_32 (Max_Fill_Bytes)
+                             and then Natural (M_Size) >= 8 + Natural (Raw)
+                           then
+                              FLen := Natural (Raw);
+                              for I in 1 .. FLen loop
+                                 FBuf (I) := Buf (P + 16
+                                   + Buffer_Index (I) - 1);
+                              end loop;
+                              Defined := True;
+                              Known := True;
+                           end if;
+                        end;
+                     end if;
+                  end if;
+                  Fill := (Known => Known, Defined => Defined,
+                           Len => FLen, Value => FBuf);
+               end;
             end if;
          elsif M_Type = Msg_Data_Layout then
             if M_Size < 2 or else P + 9 > Buf'Last then
@@ -1140,7 +920,7 @@ package body Hd5_Spot.Dataset is
                   if DC in 2 .. 9
                     and then Natural (M_Size) >= 3 + S_Off + DC * 4
                   then
-                     Chunk_Btree := Get_Offset_LE (Buf, P + 11, S_Off);
+                     Idx_Addr := Get_Offset_LE (Buf, P + 11, S_Off);
                      Dim_Count := DC;
                      C_Elem := 0;
                      for I in 1 .. 8 loop
@@ -1180,7 +960,6 @@ package body Hd5_Spot.Dataset is
                      if Dim_Count in 2 .. 9 then
                         Layout_Ver := 3;
                         Idx_Kind := Index_V1_Btree;
-                        Idx_Addr := Chunk_Btree;
                         Have_Chunked := True;
                      end if;
                   end if;
@@ -1191,8 +970,8 @@ package body Hd5_Spot.Dataset is
             then
                --  v4/v5 chunked: ver(1) class(1) flags(1) dims(1)
                --  enc_len(1) then dims, index type, index info and
-               --  the index address. Body offsets below are relative
-               --  to the body (P + 8).
+               --  the index address. Body offsets are relative to
+               --  the body (P + 8).
                declare
                   Flags : constant Unsigned_8 := Buf (P + 10);
                   DC    : constant Natural := Natural (Buf (P + 11));
@@ -1231,71 +1010,103 @@ package body Hd5_Spot.Dataset is
                            IT : constant Unsigned_8 :=
                              Buf (P + Buffer_Index (8 + Type_Off));
                         begin
-                           if IT = 1 then
-                              --  Single Chunk; filtered form carries
-                              --  a stored size and filter mask.
+                           if IT = 0 then
+                              --  v1 B-tree index (address only).
+                              if Natural (M_Size) >= Type_Off + 1 + S_Off then
+                                 Idx_Addr := Get_Offset_LE
+                                   (Buf, P + Buffer_Index (8 + Type_Off + 1),
+                                    S_Off);
+                                 Layout_Ver := Natural (Buf (P + 8));
+                                 Idx_Kind := Index_V1_Btree;
+                                 Have_Chunked := True;
+                              else
+                                 Dim_Count := 0;
+                              end if;
+                           elsif IT = 1 then
+                              --  Single Chunk; filtered form carries a
+                              --  stored size and filter mask.
                               declare
                                  Pos : Natural := Type_Off + 1;
                                  Stored : Unsigned_64 := 0;
                                  Mask   : Unsigned_32 := 0;
                               begin
                                  if (Flags and 16#02#) /= 0 then
-                                    if Natural (M_Size)
-                                      < Pos + S_Len + 4
-                                    then
+                                    if Natural (M_Size) < Pos + S_Len + 4 then
                                        Dim_Count := 0;
                                     else
                                        Stored := Get_Offset_LE
-                                         (Buf,
-                                          P + Buffer_Index (8 + Pos),
+                                         (Buf, P + Buffer_Index (8 + Pos),
                                           S_Len);
                                        Mask := Get_U32_LE
-                                         (Buf,
-                                          P + Buffer_Index
+                                         (Buf, P + Buffer_Index
                                             (8 + Pos + S_Len));
                                        Pos := Pos + S_Len + 4;
                                     end if;
                                  end if;
                                  if Dim_Count = DC
                                    and then Mask = 0
-                                   and then Natural (M_Size)
-                                     >= Pos + S_Off
+                                   and then Natural (M_Size) >= Pos + S_Off
                                  then
-                                    if Stored
-                                      > Unsigned_64 (Unsigned_32'Last)
-                                    then
-                                       Dim_Count := 0;
-                                    else
-                                       Idx_Addr := Get_Offset_LE
-                                         (Buf,
-                                          P + Buffer_Index (8 + Pos),
-                                          S_Off);
-                                       Single_Stored :=
-                                         Unsigned_32 (Stored);
-                                       Layout_Ver :=
-                                         Natural (Buf (P + 8));
-                                       Idx_Kind := Index_Single;
-                                       Have_Chunked := True;
-                                    end if;
+                                    Idx_Addr := Get_Offset_LE
+                                      (Buf, P + Buffer_Index (8 + Pos),
+                                       S_Off);
+                                    Single_Stored := Stored;
+                                    Layout_Ver := Natural (Buf (P + 8));
+                                    Idx_Kind := Index_Single;
+                                    Have_Chunked := True;
                                  end if;
                               end;
+                           elsif IT = 2 then
+                              --  Implicit index: base address only.
+                              if Natural (M_Size) >= Type_Off + 1 + S_Off then
+                                 Idx_Addr := Get_Offset_LE
+                                   (Buf, P + Buffer_Index (8 + Type_Off + 1),
+                                    S_Off);
+                                 Layout_Ver := Natural (Buf (P + 8));
+                                 Idx_Kind := Index_Implicit;
+                                 Have_Chunked := True;
+                              else
+                                 Dim_Count := 0;
+                              end if;
                            elsif IT = 3 then
                               --  Fixed Array: page bits then address.
-                              if Natural (M_Size)
-                                >= Type_Off + 2 + S_Off
-                              then
-                                 Idx_Page_Bits :=
-                                   Natural
-                                     (Buf (P + Buffer_Index
-                                             (8 + Type_Off + 1)));
+                              if Natural (M_Size) >= Type_Off + 2 + S_Off then
+                                 Idx_Page_Bits := Natural
+                                   (Buf (P + Buffer_Index
+                                          (8 + Type_Off + 1)));
                                  Idx_Addr := Get_Offset_LE
-                                   (Buf,
-                                    P + Buffer_Index
-                                      (8 + Type_Off + 2),
+                                   (Buf, P + Buffer_Index (8 + Type_Off + 2),
                                     S_Off);
-                                 Layout_Ver :=
-                                   Natural (Buf (P + 8));
+                                 Layout_Ver := Natural (Buf (P + 8));
                                  Idx_Kind := Index_Fixed_Array;
+                                 Have_Chunked := True;
+                              else
+                                 Dim_Count := 0;
+                              end if;
+                           elsif IT = 4 then
+                              --  Extensible Array: five creation
+                              --  parameters then the index address.
+                              --  The header carries the authoritative
+                              --  geometry, so only the address is used.
+                              if Natural (M_Size) >= Type_Off + 6 + S_Off then
+                                 Idx_Addr := Get_Offset_LE
+                                   (Buf, P + Buffer_Index (8 + Type_Off + 6),
+                                    S_Off);
+                                 Layout_Ver := Natural (Buf (P + 8));
+                                 Idx_Kind := Index_Extensible_Array;
+                                 Have_Chunked := True;
+                              else
+                                 Dim_Count := 0;
+                              end if;
+                           elsif IT = 5 then
+                              --  v2 B-tree: node size(4), split(1),
+                              --  merge(1), then the header address.
+                              if Natural (M_Size) >= Type_Off + 7 + S_Off then
+                                 Idx_Addr := Get_Offset_LE
+                                   (Buf, P + Buffer_Index (8 + Type_Off + 7),
+                                    S_Off);
+                                 Layout_Ver := Natural (Buf (P + 8));
+                                 Idx_Kind := Index_V2_Btree;
                                  Have_Chunked := True;
                               else
                                  Dim_Count := 0;
@@ -1325,8 +1136,6 @@ package body Hd5_Spot.Dataset is
          end if;
 
          --  Advance past header(8) + body, 8-byte aligned.
-         --  Adv in 8 .. 1039; the Loop_Invariant above plus the
-         --  Buf'Last bound keep P inside Buffer_Index.
          declare
             Adv : constant Integer :=
               8 + Integer (M_Size) + ((-(Integer (M_Size))) mod 8);
@@ -1357,8 +1166,8 @@ package body Hd5_Spot.Dataset is
             return;
          end if;
          declare
-            FS : Boolean := False;
-            FD : Boolean := False;
+            FS : Boolean;
+            FD : Boolean;
             FE : Error_Kind;
          begin
             Parse_Filter_Pipeline
@@ -1383,10 +1192,9 @@ package body Hd5_Spot.Dataset is
       --  Runtime re-validation: the walk above sets these only on
       --  matching messages, but the facts are loop-carried and the
       --  prover cannot follow them cheaply. Re-checking here is both
-      --  honest defense and the discharge for every check below
-      --  (divide-by-zero, conversions, view bounds).
+      --  honest defense and the discharge for every check below.
       if Rank not in 1 .. Max_Dims
-        or else D_Size = 0
+        or else D_Size not in 1 | 2 | 4 | 8
         or else (D_Class /= Class_Fixed_Point
                  and then D_Class /= Class_Floating)
       then
@@ -1396,14 +1204,46 @@ package body Hd5_Spot.Dataset is
 
       if Have_Chunked then
          Finish_Chunked_Locate
-           (Rank, Dims, D_Class, D_Size, D_BE,
+           (Rank, Dims, Max_Dims_Arr, Unlimited, D_Class, D_Size, D_BE,
             Idx_Kind, Idx_Addr, Idx_Page_Bits, Single_Stored,
             Layout_Ver, Dim_Count, C_Dims, C_Elem,
-            F_Filtered, F_Shuffle, F_Deflate, View, Error);
+            F_Filtered, F_Shuffle, F_Deflate, Fill, View, Error);
       else
          Finish_Locate
-           (Rank, Dims, D_Class, D_Size, D_BE, Data_Addr, View, Error);
+           (Rank, Dims, Max_Dims_Arr, Unlimited, D_Class, D_Size, D_BE,
+            Data_Addr, Fill, View, Error);
       end if;
    end Locate;
+
+   procedure Next_Segment
+     (Cur     : in out Read_Cursor;
+      Want    : Natural;
+      Seg_Offset : out File_Offset;
+      Len     : out Natural;
+      Error   : out Error_Kind)
+   is
+   begin
+      Seg_Offset := Cur.Next_At;
+      Len := 0;
+      Error := Truncated;
+      if Cur.Remaining = 0 then
+         return;
+      end if;
+      if Cur.Remaining >= Unsigned_64 (Want) then
+         Len := Want;
+      else
+         Len := Natural (Cur.Remaining);
+      end if;
+      if Len = 0 then
+         return;
+      end if;
+      if Cur.Next_At > File_Offset'Last - Unsigned_64 (Len) then
+         Error := Bad_Offset;
+         return;
+      end if;
+      Cur.Next_At := Cur.Next_At + File_Offset (Len);
+      Cur.Remaining := Cur.Remaining - Unsigned_64 (Len);
+      Error := None;
+   end Next_Segment;
 
 end Hd5_Spot.Dataset;
