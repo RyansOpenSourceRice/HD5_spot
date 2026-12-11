@@ -1017,28 +1017,28 @@ package body Hd5_Spot.Chunks is
       Geo.Sblk_Count := N;
       for U in 0 .. N - 1 loop
          declare
-            ND : constant Unsigned_64 := EA_Pow2 (U / 2);
+            NDblks : constant Unsigned_64 := EA_Pow2 (U / 2);
             DN : constant Unsigned_64 :=
               EA_Pow2 ((U + 1) / 2 + Min_Bits);
          begin
-            if ND = Unsigned_64'Last or else DN = Unsigned_64'Last then
+            if NDblks = Unsigned_64'Last or else DN = Unsigned_64'Last then
                return;
             end if;
-            Geo.Sblk_NDblks (U + 1) := ND;
+            Geo.Sblk_NDblks (U + 1) := NDblks;
             Geo.Sblk_Dblk_Nelmts (U + 1) := DN;
             Geo.Sblk_Start_Idx (U + 1) := Start_Idx;
             Geo.Sblk_Start_Dblk (U + 1) := Start_Dblk;
-            if ND > Unsigned_64'Last / DN then
+            if NDblks > Unsigned_64'Last / DN then
                return;
             end if;
-            if Start_Idx > Unsigned_64'Last - ND * DN then
+            if Start_Idx > Unsigned_64'Last - NDblks * DN then
                return;
             end if;
-            if Start_Dblk > Unsigned_64'Last - ND then
+            if Start_Dblk > Unsigned_64'Last - NDblks then
                return;
             end if;
-            Start_Idx := Start_Idx + ND * DN;
-            Start_Dblk := Start_Dblk + ND;
+            Start_Idx := Start_Idx + NDblks * DN;
+            Start_Dblk := Start_Dblk + NDblks;
          end;
          if U = N - 1 then
             Geo.Valid := True;
