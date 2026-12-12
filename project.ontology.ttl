@@ -130,11 +130,19 @@ pref:M_V140 a pref:Milestone ;
     pref:status "complete" .
 
 pref:M_V150 a pref:Milestone ;
-    rdfs:label "v0.15.0 read parity: compact datasets, committed datatype/dataspace, unbounded old-style groups" ;
-    pref:status "not-started" .
+    rdfs:label "v0.15.0 old-style group parity: unbounded symbol cursor, exact count, key-directed path descent" ;
+    pref:status "complete" .
 
 pref:M_V160 a pref:Milestone ;
-    rdfs:label "v0.16.0 writer scale-up: partial edges, multi-leaf chunk B-tree, streaming chunk values" ;
+    rdfs:label "v0.16.0 read parity remainder: compact datasets, committed datatype/dataspace references" ;
+    pref:status "not-started" .
+
+pref:M_V170 a pref:Milestone ;
+    rdfs:label "v0.17.0 writer scale-up: partial edges, multi-leaf chunk B-tree, streaming chunk values" ;
+    pref:status "not-started" .
+
+pref:M_V180 a pref:Milestone ;
+    rdfs:label "v0.18.0 streamed write metadata: unbounded chunk counts and dense/fractal-heap writes" ;
     pref:status "not-started" .
 
 pref:D_StreamingFirst a pref:Decision ;

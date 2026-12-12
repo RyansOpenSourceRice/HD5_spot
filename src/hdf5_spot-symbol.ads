@@ -1,12 +1,14 @@
 --  Copyright 2026 Ryan
 --  SPDX-License-Identifier: Apache-2.0
 --
---  Old-style group symbols, Phase 1: symbol-table message (0x0011),
---  version-1 B-tree nodes (group type), SNOD symbol-table nodes, and
---  local-heap headers plus NUL-terminated name extraction.
---  Single-group scope caps keep every parse inside caller chunks:
---  more than Max_Links entries anywhere is Unsupported, never a
---  misread. Layouts per the HDF5 File Format Specification
+--  Old-style group symbols: symbol-table message (0x0011), version-1
+--  B-tree nodes (group type), SNOD symbol-table nodes, and local-heap
+--  headers plus NUL-terminated name extraction.
+--  Node-level caps are derived from a fixed 64 KiB node budget, so a
+--  node is accepted whenever it fits the caller's chunk regardless of
+--  the number of entries it holds. Max_Links remains the bound for the
+--  convenience list API in Hdf5_Spot.Groups; the streaming cursor is
+--  not limited by it. Layouts per the HDF5 File Format Specification
 --  (see DESIGN.md References).
 
 pragma SPARK_Mode (On);
@@ -17,7 +19,8 @@ package Hdf5_Spot.Symbol is
    Max_Name_Len   : constant Positive := 256;
    Header_Chunk   : constant Positive := 4096;
    Max_Tree_Nodes : constant Positive := 64;
-   Max_Tree_Depth : constant Positive := 8;
+   Max_Tree_Depth : constant Positive := 64;
+   Max_Node_Bytes : constant Positive := 65_536;
 
    Group_Btree_Type : constant Unsigned_8 := 0;
    Snod_Version     : constant Unsigned_8 := 1;
@@ -54,28 +57,41 @@ package Hdf5_Spot.Symbol is
       Entries_Used : Natural;
    end record;
 
+   --  Largest entry count whose B-tree node fits Max_Node_Bytes.
+   function Max_Btree_Entries
+     (S_Off : Natural; S_Len : Natural) return Natural is
+     ((Max_Node_Bytes - 8 - 2 * S_Off - S_Len) / (S_Len + S_Off))
+   with
+     Pre => S_Off in 2 | 4 | 8
+       and then S_Len in 2 | 4 | 8;
+
    --  Parse the 8 head bytes. Only group B-trees (type 0) are
-   --  accepted; more than Max_Links entries is Unsupported.
+   --  accepted; a node whose entries do not fit Max_Node_Bytes is
+   --  Unsupported.
    procedure Parse_Btree_Head
      (Buf      : Byte_Buffer;
       Node_Pos : Buffer_Index;
+      S_Off    : Natural;
+      S_Len    : Natural;
       Head     : out Btree_Head;
       Error    : out Error_Kind)
    with
      Pre => Node_Pos >= Buf'First
-       and then Node_Pos + 7 <= Buf'Last;
+       and then Node_Pos + 7 <= Buf'Last
+       and then S_Off in 2 | 4 | 8
+       and then S_Len in 2 | 4 | 8;
 
    --  Full node bytes for Used entries (head + siblings + keys +
-   --  children + trailing key). Fits any caller chunk above 5 KiB.
+   --  children + trailing key).
    function Btree_Node_Bytes
      (Used  : Natural;
       S_Off : Natural;
       S_Len : Natural) return Natural is
      (8 + 2 * S_Off + (Used + 1) * S_Len + Used * S_Off)
    with
-     Pre => Used <= Max_Links
-       and then S_Off in 2 | 4 | 8
-       and then S_Len in 2 | 4 | 8;
+     Pre => S_Off in 2 | 4 | 8
+       and then S_Len in 2 | 4 | 8
+       and then Used <= Max_Btree_Entries (S_Off, S_Len);
 
    --  Entry I (0-based) of Used: heap offset of the key name and the
    --  child object address. Node chunk must hold the whole node.
@@ -90,24 +106,31 @@ package Hdf5_Spot.Symbol is
       Child_Addr : out File_Offset;
       Error      : out Error_Kind)
    with
-     Pre => Used in 1 .. Max_Links
-       and then I < Used
-       and then S_Off in 2 | 4 | 8
+     Pre => S_Off in 2 | 4 | 8
        and then S_Len in 2 | 4 | 8
+       and then Used in 1 .. Max_Btree_Entries (S_Off, S_Len)
+       and then I < Used
        and then Node_Pos >= Buf'First
        and then Node_Pos + Btree_Node_Bytes (Used, S_Off, S_Len)
          <= Buf'Last + 1;
+
+   --  Largest symbol count whose SNOD fits Max_Node_Bytes.
+   function Max_Snod_Entries (S_Off : Natural) return Natural is
+     ((Max_Node_Bytes - 8) / (2 * S_Off + 24))
+   with Pre => S_Off in 2 | 4 | 8;
 
    --  SNOD head: signature, version 1, symbol count. Needs the
    --  8 head bytes addressable.
    procedure Parse_Snod_Head
      (Buf      : Byte_Buffer;
       Node_Pos : Buffer_Index;
+      S_Off    : Natural;
       Count    : out Natural;
       Error    : out Error_Kind)
    with
      Pre => Node_Pos >= Buf'First
-       and then Node_Pos + 7 <= Buf'Last;
+       and then Node_Pos + 7 <= Buf'Last
+       and then S_Off in 2 | 4 | 8;
 
    --  One entry stride; full node bytes for Count entries.
    function Snod_Entry_Bytes (S_Off : Natural) return Natural is
@@ -118,7 +141,8 @@ package Hdf5_Spot.Symbol is
      (Count : Natural; S_Off : Natural) return Natural is
      (8 + Count * Snod_Entry_Bytes (S_Off))
    with
-     Pre => Count <= Max_Links and then S_Off in 2 | 4 | 8;
+     Pre => S_Off in 2 | 4 | 8
+       and then Count <= Max_Snod_Entries (S_Off);
 
    --  Entry I (0-based): heap offset of the link name, object header
    --  address, and cache type (0 none, 1 group, 2 symlink).
@@ -133,9 +157,9 @@ package Hdf5_Spot.Symbol is
       Cache     : out Unsigned_8;
       Error     : out Error_Kind)
    with
-     Pre => Count in 1 .. Max_Links
+     Pre => S_Off in 2 | 4 | 8
+       and then Count in 1 .. Max_Snod_Entries (S_Off)
        and then I < Count
-       and then S_Off in 2 | 4 | 8
        and then Node_Pos >= Buf'First
        and then Node_Pos + Snod_Node_Bytes (Count, S_Off)
          <= Buf'Last + 1;

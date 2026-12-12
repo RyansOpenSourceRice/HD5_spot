@@ -236,11 +236,29 @@ package Hdf5_Spot.Groups is
       Btree_Addr  : out File_Offset;
       Error       : out Error_Kind);
 
-   --  Streaming dense-link iteration. Open_Links reads the group
-   --  header; when Dense is False the caller uses List_Group instead.
-   --  Total is the B-tree record count. Next_Link returns Not_Found
-   --  at end of stream.
+   --  Streaming link iteration. Compact link storage is bounded by
+   --  List_Group (256 links); dense and old-style symbol-table groups
+   --  use the cursor without a total cap.
+   type Link_Kind is (Link_Compact, Link_Dense, Link_Symbol);
+
    type Link_Cursor is limited private;
+
+   --  Storage-aware open. Total is exact for dense and symbol groups;
+   --  it is zero for compact storage, where the caller uses
+   --  List_Group. Next_Link returns Not_Found at end of stream.
+   procedure Open_Links
+     (H           : Stream_File.Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      C           : out Link_Cursor;
+      Kind        : out Link_Kind;
+      Total       : out Unsigned_64;
+      Error       : out Error_Kind);
+
+   --  Backward-compatible convenience form: Dense is True only for
+   --  dense storage. Symbol groups now also initialise the cursor and
+   --  report their exact Total.
    procedure Open_Links
      (H           : Stream_File.Handle;
       Header_Addr : File_Offset;
@@ -289,8 +307,42 @@ package Hdf5_Spot.Groups is
 
 private
 
+   type Symbol_Frame is record
+      Addr  : File_Offset := 0;
+      Level : Natural := 0;
+      Used  : Natural := 0;
+      Next  : Natural := 0;
+   end record;
+
+   type Symbol_Frame_Array is
+     array (Positive range 1 .. Max_Tree_Depth + 1) of Symbol_Frame;
+
+   --  Old-style symbol-table cursor: a depth-bounded B-tree stack,
+   --  one current SNOD, and two node buffers. Traversal is
+   --  depth-first left-to-right, so names come out lexicographic.
+   type Symbol_Cursor is record
+      Btree_Addr : File_Offset := 0;
+      Heap_Data  : File_Offset := 0;
+      Heap_Size  : Unsigned_64 := 0;
+      S_Off      : Natural := 0;
+      S_Len      : Natural := 0;
+      Stack      : Symbol_Frame_Array;
+      Top        : Natural := 0;
+      Started    : Boolean := False;
+      Done       : Boolean := False;
+      Snod_Addr  : File_Offset := 0;
+      Snod_Count : Natural := 0;
+      Snod_Next  : Natural := 0;
+      Tree_Node  : Byte_Buffer
+        (1 .. Buffer_Index (Max_Node_Bytes));
+      Snod_Node  : Byte_Buffer
+        (1 .. Buffer_Index (Max_Node_Bytes));
+   end record;
+
    type Link_Cursor is limited record
-      D : Dense.Link_Cursor;
+      Kind : Link_Kind := Link_Compact;
+      D    : Dense.Link_Cursor;
+      S    : Symbol_Cursor;
    end record;
 
    type Attr_Cursor is limited record

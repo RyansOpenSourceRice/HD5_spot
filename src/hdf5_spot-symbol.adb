@@ -87,6 +87,8 @@ package body Hdf5_Spot.Symbol is
    procedure Parse_Btree_Head
      (Buf      : Byte_Buffer;
       Node_Pos : Buffer_Index;
+      S_Off    : Natural;
+      S_Len    : Natural;
       Head     : out Btree_Head;
       Error    : out Error_Kind)
    is
@@ -103,7 +105,7 @@ package body Hdf5_Spot.Symbol is
          return;
       end if;
       Used := Get_U16_LE (Buf, Node_Pos + 6);
-      if Used > Unsigned_16 (Max_Links) then
+      if Natural (Used) > Max_Btree_Entries (S_Off, S_Len) then
          Error := Unsupported;
          return;
       end if;
@@ -140,6 +142,7 @@ package body Hdf5_Spot.Symbol is
    procedure Parse_Snod_Head
      (Buf      : Byte_Buffer;
       Node_Pos : Buffer_Index;
+      S_Off    : Natural;
       Count    : out Natural;
       Error    : out Error_Kind)
    is
@@ -156,7 +159,7 @@ package body Hdf5_Spot.Symbol is
          return;
       end if;
       N := Get_U16_LE (Buf, Node_Pos + 6);
-      if N > Unsigned_16 (Max_Links) then
+      if Natural (N) > Max_Snod_Entries (S_Off) then
          Error := Unsupported;
          return;
       end if;

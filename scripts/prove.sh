@@ -51,8 +51,12 @@ fi
 sample() {
   peak=0
   while :; do
+    # Project-scoped: an unrelated proof job on the same machine must
+    # not inflate this repository's peak. Engine processes carry the
+    # project root in their absolute paths.
     now=$(ps -eo rss=,args= 2>/dev/null \
       | grep -E "gnat2why|gnatwhy3|why3server|gnatprove" \
+      | grep -F "$ROOT" \
       | grep -v grep | awk '{s += $1} END {print s + 0}')
     [ "$now" -gt "$peak" ] && peak="$now"
     printf '%s %s\n' "$(date +%s)" "$now" >> "$MEM"

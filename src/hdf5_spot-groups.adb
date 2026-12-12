@@ -587,6 +587,834 @@ package body Hdf5_Spot.Groups is
       Error := None;
    end Link_Storage;
 
+   procedure Read_Symbol_Node
+     (H     : Handle;
+      Addr  : File_Offset;
+      S_Off : Natural;
+      S_Len : Natural;
+      Buf   : out Byte_Buffer;
+      Head  : out Btree_Head;
+      Error : out Error_Kind)
+   is
+      HB : Byte_Buffer (1 .. 24);
+      E  : Error_Kind;
+   begin
+      Head := (Node_Type => 16#FF#, Level => 0, Entries_Used => 0);
+      Error := Bad_Layout;
+      Read_Exact (H, Addr, HB, 8 + 2 * S_Off, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Parse_Btree_Head (HB, HB'First, S_Off, S_Len, Head, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if Natural (Head.Level) > Max_Tree_Depth then
+         Error := Unsupported;
+         return;
+      end if;
+      if Buf'Length <
+        Btree_Node_Bytes (Head.Entries_Used, S_Off, S_Len)
+      then
+         Error := No_Space;
+         return;
+      end if;
+      Read_Exact
+        (H, Addr, Buf,
+         Btree_Node_Bytes (Head.Entries_Used, S_Off, S_Len), E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Error := None;
+   end Read_Symbol_Node;
+
+   procedure Read_Symbol_Snod
+     (H     : Handle;
+      Addr  : File_Offset;
+      S_Off : Natural;
+      Buf   : out Byte_Buffer;
+      Count : out Natural;
+      Error : out Error_Kind)
+   is
+      HB : Byte_Buffer (1 .. 8);
+      E  : Error_Kind;
+   begin
+      Count := 0;
+      Error := Bad_Layout;
+      Read_Exact (H, Addr, HB, 8, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Parse_Snod_Head (HB, HB'First, S_Off, Count, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if Buf'Length < Snod_Node_Bytes (Count, S_Off) then
+         Error := No_Space;
+         return;
+      end if;
+      Read_Exact (H, Addr, Buf, Snod_Node_Bytes (Count, S_Off), E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Error := None;
+   end Read_Symbol_Snod;
+
+   procedure Read_Heap_Name
+     (H        : Handle;
+      Heap_At  : File_Offset;
+      Heap_Len : Unsigned_64;
+      Name_Off : Unsigned_64;
+      Name     : out String;
+      Len      : out Natural;
+      Error    : out Error_Kind)
+   is
+      Seg  : Byte_Buffer (1 .. Name_Read);
+      Nm   : Byte_Buffer (1 .. Buffer_Index (Max_Name_Len));
+      Want : Natural;
+      NL   : Natural;
+      E    : Error_Kind;
+   begin
+      for I in Name'Range loop
+         Name (I) := ' ';
+      end loop;
+      Len := 0;
+      Error := Bad_Offset;
+      if Name_Off > Heap_Len then
+         return;
+      end if;
+      Want := Name_Read;
+      if Unsigned_64 (Want) > Heap_Len - Name_Off then
+         Want := Natural (Heap_Len - Name_Off);
+      end if;
+      if Want = 0 then
+         Error := Truncated;
+         return;
+      end if;
+      if Heap_At > Unsigned_64'Last - Name_Off then
+         Error := Bad_Offset;
+         return;
+      end if;
+      Read_Exact (H, Heap_At + Name_Off, Seg, Want, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Heap_Name (Seg (1 .. Buffer_Index (Want)), Nm, NL, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if NL > Name'Length then
+         Error := No_Space;
+         return;
+      end if;
+      for I in 1 .. NL loop
+         Name (Name'First + (I - 1)) :=
+           Character'Val (Nm (Buffer_Index (I)));
+      end loop;
+      Len := NL;
+      Error := None;
+   end Read_Heap_Name;
+
+   function Key_Offset_At
+     (Buf      : Byte_Buffer;
+      Node_Pos : Buffer_Index;
+      J        : Natural;
+      S_Off    : Natural;
+      S_Len    : Natural) return Unsigned_64 is
+     (Get_Offset_LE
+        (Buf,
+         Node_Pos + Buffer_Index
+           (8 + 2 * S_Off + J * (S_Len + S_Off)),
+         S_Len));
+
+   procedure Compare_Key
+     (H       : Handle;
+      Heap_At : File_Offset;
+      Heap_Len : Unsigned_64;
+      Key_Off : Unsigned_64;
+      Target  : String;
+      Cmp     : out Integer;
+      Error   : out Error_Kind)
+   is
+      KName : String (1 .. Max_Name_Len);
+      KL    : Natural;
+      E     : Error_Kind;
+      N     : Natural;
+   begin
+      Cmp := 0;
+      Read_Heap_Name
+        (H, Heap_At, Heap_Len, Key_Off, KName, KL, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      N := Natural'Min (KL, Target'Length);
+      for I in 1 .. N loop
+         if Character'Pos (KName (I)) <
+           Character'Pos (Target (Target'First + (I - 1)))
+         then
+            Cmp := -1;
+            Error := None;
+            return;
+         elsif Character'Pos (KName (I)) >
+           Character'Pos (Target (Target'First + (I - 1)))
+         then
+            Cmp := 1;
+            Error := None;
+            return;
+         end if;
+      end loop;
+      if KL < Target'Length then
+         Cmp := -1;
+      elsif KL > Target'Length then
+         Cmp := 1;
+      end if;
+      Error := None;
+   end Compare_Key;
+
+   procedure Select_Symbol_Child
+     (H       : Handle;
+      Node    : Byte_Buffer;
+      Used    : Natural;
+      S_Off   : Natural;
+      S_Len   : Natural;
+      Heap_At : File_Offset;
+      Heap_Len : Unsigned_64;
+      Target  : String;
+      Index   : out Natural;
+      Found   : out Boolean;
+      Error   : out Error_Kind)
+   is
+      Lo  : Natural := 1;
+      Hi  : Natural := Used;
+      Mid : Natural;
+      Cmp : Integer;
+      Key : Unsigned_64;
+      E   : Error_Kind;
+   begin
+      Index := 0;
+      Found := False;
+      Error := Bad_Layout;
+      if Used = 0 then
+         return;
+      end if;
+      --  First key >= Target. Child i covers (key[i], key[i+1]].
+      while Lo <= Hi loop
+         Mid := Lo + (Hi - Lo) / 2;
+         Key := Key_Offset_At (Node, Node'First, Mid, S_Off, S_Len);
+         Compare_Key
+           (H, Heap_At, Heap_Len, Key, Target, Cmp, E);
+         if E /= None then
+            Error := E;
+            return;
+         end if;
+         if Cmp < 0 then
+            Lo := Mid + 1;
+         else
+            Hi := Mid - 1;
+         end if;
+      end loop;
+      if Lo > Used then
+         Found := False;
+         Error := None;
+         return;
+      end if;
+      Index := Lo - 1;
+      Found := True;
+      Error := None;
+   end Select_Symbol_Child;
+
+   procedure Count_Symbol_Links
+     (H      : Handle;
+      Btree  : File_Offset;
+      S_Off  : Natural;
+      S_Len  : Natural;
+      Total  : out Unsigned_64;
+      Error  : out Error_Kind);
+
+   procedure Open_Symbol
+     (H           : Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      C           : out Symbol_Cursor;
+      Total       : out Unsigned_64;
+      Error       : out Error_Kind)
+   is
+      Hdr_Buf  : Byte_Buffer (1 .. Buffer_Index (Header_Chunk));
+      Hdr_Last : Natural;
+      Table    : Symbol_Table;
+      Heap_Hd  : Heap_Head;
+      HB       : Byte_Buffer (1 .. 32);
+      E        : Error_Kind;
+   begin
+      C.Btree_Addr := 0;
+      C.Heap_Data := 0;
+      C.Heap_Size := 0;
+      C.S_Off := S_Off;
+      C.S_Len := S_Len;
+      C.Top := 0;
+      C.Started := False;
+      C.Done := False;
+      C.Snod_Addr := 0;
+      C.Snod_Count := 0;
+      C.Snod_Next := 0;
+      Total := 0;
+      Error := Bad_Layout;
+
+      Read_Header (H, Header_Addr, S_Off, S_Len, Hdr_Buf, Hdr_Last, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Parse_Header
+        (Hdr_Buf (Hdr_Buf'First .. Hdr_Last), Hdr_Buf'First,
+         S_Off, Table, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Read_Exact
+        (H, Table.Heap_Addr, HB, 8 + 2 * S_Len + S_Off, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Parse_Heap_Head (HB, HB'First, S_Off, S_Len, Heap_Hd, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      C.Btree_Addr := Table.Btree_Addr;
+      C.Heap_Data := Heap_Hd.Data_Addr;
+      C.Heap_Size := Heap_Hd.Data_Size;
+      Count_Symbol_Links
+        (H, C.Btree_Addr, S_Off, S_Len, Total, E);
+      Error := E;
+   end Open_Symbol;
+
+   procedure Count_Symbol_Links
+     (H      : Handle;
+      Btree  : File_Offset;
+      S_Off  : Natural;
+      S_Len  : Natural;
+      Total  : out Unsigned_64;
+      Error  : out Error_Kind)
+   is
+      Node_Buf : Byte_Buffer (1 .. Buffer_Index (Max_Node_Bytes));
+      HB       : Byte_Buffer (1 .. 24);
+      Frames   : Symbol_Frame_Array;
+      Top      : Natural := 0;
+      B_Head   : Btree_Head;
+      E        : Error_Kind;
+      Sum      : Unsigned_64 := 0;
+      S_Count  : Natural;
+      Key      : Unsigned_64;
+      Child    : File_Offset;
+   begin
+      Total := 0;
+      Error := Bad_Layout;
+      Read_Exact (H, Btree, HB, 8 + 2 * S_Off, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Parse_Btree_Head (HB, HB'First, S_Off, S_Len, B_Head, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if Natural (B_Head.Level) > Max_Tree_Depth then
+         Error := Unsupported;
+         return;
+      end if;
+      Top := 1;
+      Frames (1) :=
+        (Addr  => Btree,
+         Level => Natural (B_Head.Level),
+         Used  => B_Head.Entries_Used,
+         Next  => 0);
+      while Top > 0 loop
+         Read_Exact
+           (H, Frames (Top).Addr, Node_Buf,
+            Btree_Node_Bytes
+              (Frames (Top).Used, S_Off, S_Len), E);
+         if E /= None then
+            Error := E;
+            return;
+         end if;
+         if Frames (Top).Level = 0 then
+            if Frames (Top).Next < Frames (Top).Used then
+               Btree_Entry
+                 (Node_Buf, Node_Buf'First, Frames (Top).Next,
+                  Frames (Top).Used, S_Off, S_Len, Key, Child, E);
+               if E /= None then
+                  Error := E;
+                  return;
+               end if;
+               Read_Exact (H, Child, HB, 8, E);
+               if E /= None then
+                  Error := E;
+                  return;
+               end if;
+               Parse_Snod_Head (HB, HB'First, S_Off, S_Count, E);
+               if E /= None then
+                  Error := E;
+                  return;
+               end if;
+               if Sum > Unsigned_64'Last - Unsigned_64 (S_Count) then
+                  Error := Bad_Offset;
+                  return;
+               end if;
+               Sum := Sum + Unsigned_64 (S_Count);
+               Frames (Top).Next := Frames (Top).Next + 1;
+            else
+               Top := Top - 1;
+            end if;
+         else
+            if Frames (Top).Next < Frames (Top).Used then
+               Btree_Entry
+                 (Node_Buf, Node_Buf'First, Frames (Top).Next,
+                  Frames (Top).Used, S_Off, S_Len, Key, Child, E);
+               if E /= None then
+                  Error := E;
+                  return;
+               end if;
+               Frames (Top).Next := Frames (Top).Next + 1;
+               if Top = Max_Tree_Depth + 1 then
+                  Error := Unsupported;
+                  return;
+               end if;
+               Read_Exact (H, Child, HB, 8 + 2 * S_Off, E);
+               if E /= None then
+                  Error := E;
+                  return;
+               end if;
+               Parse_Btree_Head (HB, HB'First, S_Off, S_Len, B_Head, E);
+               if E /= None then
+                  Error := E;
+                  return;
+               end if;
+               if Natural (B_Head.Level) /= Frames (Top).Level - 1 then
+                  Error := Bad_Layout;
+                  return;
+               end if;
+               Top := Top + 1;
+               Frames (Top) :=
+                 (Addr  => Child,
+                  Level => Natural (B_Head.Level),
+                  Used  => B_Head.Entries_Used,
+                  Next  => 0);
+            else
+               Top := Top - 1;
+            end if;
+         end if;
+      end loop;
+      Total := Sum;
+      Error := None;
+   end Count_Symbol_Links;
+
+   procedure Start_Symbol
+     (H     : Handle;
+      C     : in out Symbol_Cursor;
+      Error : out Error_Kind)
+   is
+      HB     : Byte_Buffer (1 .. 24);
+      B_Head : Btree_Head;
+      E      : Error_Kind;
+   begin
+      Error := Bad_Layout;
+      Read_Exact (H, C.Btree_Addr, HB, 8 + 2 * C.S_Off, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Parse_Btree_Head (HB, HB'First, C.S_Off, C.S_Len, B_Head, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if Natural (B_Head.Level) > Max_Tree_Depth then
+         Error := Unsupported;
+         return;
+      end if;
+      C.Top := 1;
+      C.Stack (1) :=
+        (Addr  => C.Btree_Addr,
+         Level => Natural (B_Head.Level),
+         Used  => B_Head.Entries_Used,
+         Next  => 0);
+      C.Snod_Addr := 0;
+      C.Snod_Count := 0;
+      C.Snod_Next := 0;
+      C.Started := True;
+      C.Done := False;
+      Error := None;
+   end Start_Symbol;
+
+   procedure Next_Symbol_Link
+     (H      : Handle;
+      C      : in out Symbol_Cursor;
+      Name   : out String;
+      Len    : out Natural;
+      Target : out File_Offset;
+      Error  : out Error_Kind)
+   is
+      B_Head   : Btree_Head;
+      S_Count  : Natural;
+      Key      : Unsigned_64;
+      Child    : File_Offset;
+      Name_Off : Unsigned_64;
+      Hdr_Addr : File_Offset;
+      Cache    : Unsigned_8;
+      E        : Error_Kind;
+      Advanced : Boolean;
+   begin
+      for I in Name'Range loop
+         Name (I) := ' ';
+      end loop;
+      Len := 0;
+      Target := 0;
+      Error := Not_Found;
+      if C.Done then
+         return;
+      end if;
+      if not C.Started then
+         Start_Symbol (H, C, E);
+         if E /= None then
+            Error := E;
+            return;
+         end if;
+      end if;
+      loop
+         if C.Snod_Next < C.Snod_Count then
+            Snod_Entry
+              (C.Snod_Node, C.Snod_Node'First, C.Snod_Next,
+               C.Snod_Count, C.S_Off, Name_Off, Hdr_Addr, Cache, E);
+            if E /= None then
+               Error := E;
+               return;
+            end if;
+            if Cache = 2 then
+               Error := Unsupported;
+               return;
+            end if;
+            if Hdr_Addr = Unsigned_64'Last then
+               Error := Unsupported;
+               return;
+            end if;
+            C.Snod_Next := C.Snod_Next + 1;
+            Read_Heap_Name
+              (H, C.Heap_Data, C.Heap_Size, Name_Off, Name, Len, E);
+            if E /= None then
+               Error := E;
+               return;
+            end if;
+            Target := Hdr_Addr;
+            Error := None;
+            return;
+         end if;
+
+         Advanced := False;
+         while C.Top > 0 and then not Advanced loop
+            Read_Symbol_Node
+              (H, C.Stack (C.Top).Addr, C.S_Off, C.S_Len,
+               C.Tree_Node, B_Head, E);
+            if E /= None then
+               Error := E;
+               return;
+            end if;
+            if Natural (B_Head.Level) /= C.Stack (C.Top).Level then
+               Error := Bad_Layout;
+               return;
+            end if;
+            if C.Stack (C.Top).Level = 0 then
+               if C.Stack (C.Top).Next < C.Stack (C.Top).Used then
+                  Btree_Entry
+                    (C.Tree_Node, C.Tree_Node'First,
+                     C.Stack (C.Top).Next, C.Stack (C.Top).Used,
+                     C.S_Off, C.S_Len, Key, Child, E);
+                  if E /= None then
+                     Error := E;
+                     return;
+                  end if;
+                  C.Stack (C.Top).Next := C.Stack (C.Top).Next + 1;
+                  Read_Symbol_Snod
+                    (H, Child, C.S_Off, C.Snod_Node, S_Count, E);
+                  if E /= None then
+                     Error := E;
+                     return;
+                  end if;
+                  C.Snod_Addr := Child;
+                  C.Snod_Count := S_Count;
+                  C.Snod_Next := 0;
+                  Advanced := True;
+               else
+                  C.Top := C.Top - 1;
+               end if;
+            else
+               if C.Stack (C.Top).Next < C.Stack (C.Top).Used then
+                  Btree_Entry
+                    (C.Tree_Node, C.Tree_Node'First,
+                     C.Stack (C.Top).Next, C.Stack (C.Top).Used,
+                     C.S_Off, C.S_Len, Key, Child, E);
+                  if E /= None then
+                     Error := E;
+                     return;
+                  end if;
+                  C.Stack (C.Top).Next := C.Stack (C.Top).Next + 1;
+                  if C.Top = Max_Tree_Depth + 1 then
+                     Error := Unsupported;
+                     return;
+                  end if;
+                  Read_Exact
+                    (H, Child, C.Tree_Node,
+                     8 + 2 * C.S_Off, E);
+                  if E /= None then
+                     Error := E;
+                     return;
+                  end if;
+                  Parse_Btree_Head
+                    (C.Tree_Node, C.Tree_Node'First,
+                     C.S_Off, C.S_Len, B_Head, E);
+                  if E /= None then
+                     Error := E;
+                     return;
+                  end if;
+                  if Natural (B_Head.Level) /=
+                    C.Stack (C.Top).Level - 1
+                  then
+                     Error := Bad_Layout;
+                     return;
+                  end if;
+                  C.Top := C.Top + 1;
+                  C.Stack (C.Top) :=
+                    (Addr  => Child,
+                     Level => Natural (B_Head.Level),
+                     Used  => B_Head.Entries_Used,
+                     Next  => 0);
+                  Advanced := True;
+               else
+                  C.Top := C.Top - 1;
+               end if;
+            end if;
+         end loop;
+         if not Advanced then
+            C.Done := True;
+            Error := Not_Found;
+            return;
+         end if;
+      end loop;
+   end Next_Symbol_Link;
+
+   procedure Find_Symbol_Link
+     (H           : Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      Name        : String;
+      Target      : out File_Offset;
+      Error       : out Error_Kind)
+   is
+      Hdr_Buf  : Byte_Buffer (1 .. Buffer_Index (Header_Chunk));
+      Hdr_Last : Natural;
+      Table    : Symbol_Table;
+      Heap_Hd  : Heap_Head;
+      HB       : Byte_Buffer (1 .. 32);
+      Node_Buf : Byte_Buffer (1 .. Buffer_Index (Max_Node_Bytes));
+      Snod_Buf : Byte_Buffer (1 .. Buffer_Index (Max_Node_Bytes));
+      B_Head   : Btree_Head;
+      S_Count  : Natural;
+      Addr     : File_Offset;
+      Level    : Natural;
+      Index    : Natural;
+      Found    : Boolean;
+      Key      : Unsigned_64;
+      Child    : File_Offset;
+      Name_Off : Unsigned_64;
+      Hdr_Addr : File_Offset;
+      Cache    : Unsigned_8;
+      Nm       : String (1 .. Max_Name_Len);
+      NL       : Natural;
+      Cmp      : Integer;
+      E        : Error_Kind;
+   begin
+      Target := 0;
+      Error := Bad_Layout;
+      Read_Header (H, Header_Addr, S_Off, S_Len, Hdr_Buf, Hdr_Last, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Parse_Header
+        (Hdr_Buf (Hdr_Buf'First .. Hdr_Last), Hdr_Buf'First,
+         S_Off, Table, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Read_Exact
+        (H, Table.Heap_Addr, HB, 8 + 2 * S_Len + S_Off, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Parse_Heap_Head (HB, HB'First, S_Off, S_Len, Heap_Hd, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+
+      Addr := Table.Btree_Addr;
+      Read_Symbol_Node
+        (H, Addr, S_Off, S_Len, Node_Buf, B_Head, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      Level := Natural (B_Head.Level);
+      loop
+         Select_Symbol_Child
+           (H, Node_Buf, B_Head.Entries_Used, S_Off, S_Len,
+            Heap_Hd.Data_Addr, Heap_Hd.Data_Size, Name,
+            Index, Found, E);
+         if E /= None then
+            Error := E;
+            return;
+         end if;
+         if not Found then
+            Error := Not_Found;
+            return;
+         end if;
+         Btree_Entry
+           (Node_Buf, Node_Buf'First, Index, B_Head.Entries_Used,
+            S_Off, S_Len, Key, Child, E);
+         if E /= None then
+            Error := E;
+            return;
+         end if;
+         if Level = 0 then
+            Read_Symbol_Snod (H, Child, S_Off, Snod_Buf, S_Count, E);
+            if E /= None then
+               Error := E;
+               return;
+            end if;
+            for I in 0 .. S_Count - 1 loop
+               Snod_Entry
+                 (Snod_Buf, Snod_Buf'First, I, S_Count, S_Off,
+                  Name_Off, Hdr_Addr, Cache, E);
+               if E /= None then
+                  Error := E;
+                  return;
+               end if;
+               if Cache = 2 then
+                  Error := Unsupported;
+                  return;
+               end if;
+               if Hdr_Addr = Unsigned_64'Last then
+                  Error := Unsupported;
+                  return;
+               end if;
+               Read_Heap_Name
+                 (H, Heap_Hd.Data_Addr, Heap_Hd.Data_Size,
+                  Name_Off, Nm, NL, E);
+               if E /= None then
+                  Error := E;
+                  return;
+               end if;
+               Cmp := 0;
+               if NL /= Name'Length then
+                  Cmp := (if NL < Name'Length then -1 else 1);
+               else
+                  for J in 1 .. NL loop
+                     if Character'Pos (Nm (J)) <
+                       Character'Pos (Name (Name'First + (J - 1)))
+                     then
+                        Cmp := -1;
+                        exit;
+                     elsif Character'Pos (Nm (J)) >
+                       Character'Pos (Name (Name'First + (J - 1)))
+                     then
+                        Cmp := 1;
+                        exit;
+                     end if;
+                  end loop;
+               end if;
+               if Cmp = 0 then
+                  Target := Hdr_Addr;
+                  Error := None;
+                  return;
+               end if;
+            end loop;
+            Error := Not_Found;
+            return;
+         end if;
+         Addr := Child;
+         Level := Level - 1;
+         Read_Symbol_Node
+           (H, Addr, S_Off, S_Len, Node_Buf, B_Head, E);
+         if E /= None then
+            Error := E;
+            return;
+         end if;
+         if Natural (B_Head.Level) /= Level then
+            Error := Bad_Layout;
+            return;
+         end if;
+      end loop;
+   end Find_Symbol_Link;
+
+   procedure Open_Links
+     (H           : Handle;
+      Header_Addr : File_Offset;
+      S_Off       : Natural;
+      S_Len       : Natural;
+      C           : out Link_Cursor;
+      Kind        : out Link_Kind;
+      Total       : out Unsigned_64;
+      Error       : out Error_Kind)
+   is
+      Has_Info : Boolean;
+      Dense    : Boolean;
+      Heap     : File_Offset;
+      Btree    : File_Offset;
+      E        : Error_Kind;
+   begin
+      Kind := Link_Compact;
+      Total := 0;
+      C.Kind := Link_Compact;
+      Link_Storage
+        (H, Header_Addr, S_Off, S_Len, Has_Info, Dense, Heap, Btree, E);
+      if E /= None then
+         Error := E;
+         return;
+      end if;
+      if not Has_Info then
+         Kind := Link_Symbol;
+         C.Kind := Link_Symbol;
+         Open_Symbol (H, Header_Addr, S_Off, S_Len, C.S, Total, E);
+         Error := E;
+         return;
+      end if;
+      if Dense then
+         Kind := Link_Dense;
+         C.Kind := Link_Dense;
+         Hdf5_Spot.Dense.Open_Links
+           (H, Heap, Btree, S_Off, S_Len, C.D, Total, E);
+         Error := E;
+         return;
+      end if;
+      Error := None;
+   end Open_Links;
+
    procedure Open_Links
      (H           : Handle;
       Header_Addr : File_Offset;
@@ -597,26 +1425,11 @@ package body Hdf5_Spot.Groups is
       Total       : out Unsigned_64;
       Error       : out Error_Kind)
    is
-      Has_Info : Boolean;
-      Heap     : File_Offset;
-      Btree    : File_Offset;
-      E        : Error_Kind;
+      Kind : Link_Kind;
    begin
-      Dense := False;
-      Total := 0;
-      Link_Storage
-        (H, Header_Addr, S_Off, S_Len, Has_Info, Dense, Heap, Btree, E);
-      if E /= None then
-         Error := E;
-         return;
-      end if;
-      if not Dense then
-         Error := None;
-         return;
-      end if;
-      Hdf5_Spot.Dense.Open_Links
-        (H, Heap, Btree, S_Off, S_Len, C.D, Total, E);
-      Error := E;
+      Open_Links
+        (H, Header_Addr, S_Off, S_Len, C, Kind, Total, Error);
+      Dense := Kind = Link_Dense;
    end Open_Links;
 
    procedure Next_Link
@@ -628,7 +1441,18 @@ package body Hdf5_Spot.Groups is
       Error  : out Error_Kind)
    is
    begin
-      Hdf5_Spot.Dense.Next_Link (H, C.D, Name, Len, Target, Error);
+      if C.Kind = Link_Symbol then
+         Next_Symbol_Link (H, C.S, Name, Len, Target, Error);
+      elsif C.Kind = Link_Dense then
+         Hdf5_Spot.Dense.Next_Link (H, C.D, Name, Len, Target, Error);
+      else
+         for I in Name'Range loop
+            Name (I) := ' ';
+         end loop;
+         Len := 0;
+         Target := 0;
+         Error := Unsupported;
+      end if;
    end Next_Link;
 
    procedure Attr_Storage
@@ -724,26 +1548,10 @@ package body Hdf5_Spot.Groups is
       Count       : out Natural;
       Error       : out Error_Kind)
    is
-      Hdr_Buf  : Byte_Buffer (1 .. Buffer_Index (Header_Chunk));
-      Table    : Symbol_Table;
-      Heap_Hd  : Heap_Head;
-      Head_Buf : Byte_Buffer (1 .. 64);
-      Node_Buf : Byte_Buffer (1 .. 16_384);
-      Snod_Buf : Byte_Buffer (1 .. 16_384);
-      Seg_Buf  : Byte_Buffer (1 .. Name_Read);
-      Name_Buf : Byte_Buffer (1 .. Buffer_Index (Max_Name_Len));
-      B_Head   : Btree_Head;
-      S_Count  : Natural;
-      E        : Error_Kind;
-      To_Visit : array (1 .. Max_Tree_Nodes) of File_Offset;
-      Visit_N  : Natural := 0;
-      Visit_I  : Natural := 1;
-      Snods    : array (1 .. Max_Tree_Nodes) of File_Offset;
-      Snod_N   : Natural := 0;
-      Name_Len : Natural;
-      Total    : Natural := 0;
-      L_Arr    : Hdf5_Spot.Links.Link_Array;
-      L_Count  : Natural;
+      Hdr_Buf : Byte_Buffer (1 .. Buffer_Index (Header_Chunk));
+      E       : Error_Kind;
+      L_Arr   : Hdf5_Spot.Links.Link_Array;
+      L_Count : Natural;
    begin
       for L in Links'Range loop
          Links (L) := (Len => 0, Name => [others => ' '], Header_Addr => 0);
@@ -850,175 +1658,50 @@ package body Hdf5_Spot.Groups is
             Error := Unsupported;
             return;
          end if;
-         Parse_Header
-           (Hdr_Buf (Hdr_Buf'First .. Hdr_Last), Hdr_Buf'First,
-            S_Off, Table, E);
       end;
-      if E /= None then
-         Error := E;
-         return;
-      end if;
 
-      --  Local heap header (data segment base + size).
-      Read_Exact
-        (H, Table.Heap_Addr, Head_Buf, 8 + 2 * S_Len + S_Off, E);
-      if E /= None then
-         Error := E;
-         return;
-      end if;
-      Parse_Heap_Head (Head_Buf, Head_Buf'First, S_Off, S_Len, Heap_Hd, E);
-      if E /= None then
-         Error := E;
-         return;
-      end if;
-
-      --  Breadth walk over B-tree nodes, starting at the root.
-      To_Visit (1) := Table.Btree_Addr;
-      Visit_N := 1;
-      while Visit_I <= Visit_N loop
-         if Visit_N > Max_Tree_Nodes then
+      --  Old-style symbol table: stream through the unbounded cursor,
+      --  then apply the bounded convenience-list cap.
+      declare
+         C    : Link_Cursor;
+         Kind : Link_Kind;
+         Tot  : Unsigned_64;
+         Nm   : String (1 .. Max_Name_Len);
+         NL   : Natural;
+         Tgt  : File_Offset;
+         CE   : Error_Kind;
+      begin
+         Open_Links
+           (H, Header_Addr, S_Off, S_Len, C, Kind, Tot, CE);
+         if CE /= None then
+            Error := CE;
+            return;
+         end if;
+         if Kind /= Link_Symbol then
+            Error := Bad_Layout;
+            return;
+         end if;
+         if Tot > Unsigned_64 (Max_Links) then
             Error := Unsupported;
             return;
          end if;
-         Read_Exact
-           (H, To_Visit (Visit_I), Head_Buf, 8 + 2 * S_Off, E);
-         if E /= None then
-            Error := E;
-            return;
-         end if;
-         Parse_Btree_Head (Head_Buf, Head_Buf'First, B_Head, E);
-         if E /= None then
-            Error := E;
-            return;
-         end if;
-         if B_Head.Level > Unsigned_8 (Max_Tree_Depth) then
-            Error := Unsupported;
-            return;
-         end if;
-         Read_Exact
-           (H, To_Visit (Visit_I), Node_Buf,
-            Btree_Node_Bytes (B_Head.Entries_Used, S_Off, S_Len), E);
-         if E /= None then
-            Error := E;
-            return;
-         end if;
-         for I in 0 .. B_Head.Entries_Used - 1 loop
-            declare
-               Key_Off : Unsigned_64;
-               Child   : File_Offset;
-            begin
-               Btree_Entry
-                 (Node_Buf, Node_Buf'First, I, B_Head.Entries_Used,
-                  S_Off, S_Len, Key_Off, Child, E);
-               if E /= None then
-                  Error := E;
-                  return;
-               end if;
-               if B_Head.Level = 0 then
-                  if Snod_N = Max_Tree_Nodes then
-                     Error := Unsupported;
-                     return;
-                  end if;
-                  Snod_N := Snod_N + 1;
-                  Snods (Snod_N) := Child;
-               else
-                  if Visit_N = Max_Tree_Nodes then
-                     Error := Unsupported;
-                     return;
-                  end if;
-                  Visit_N := Visit_N + 1;
-                  To_Visit (Visit_N) := Child;
-               end if;
-            end;
+         Count := 0;
+         loop
+            Next_Link (H, C, Nm, NL, Tgt, CE);
+            exit when CE = Not_Found;
+            if CE /= None then
+               Error := CE;
+               return;
+            end if;
+            Count := Count + 1;
+            Links (Count).Len := NL;
+            Links (Count).Header_Addr := Tgt;
+            for I in 1 .. NL loop
+               Links (Count).Name (I) := Nm (I);
+            end loop;
          end loop;
-         Visit_I := Visit_I + 1;
-      end loop;
-
-      --  SNODs -> link entries -> heap names.
-      for S in 1 .. Snod_N loop
-         Read_Exact (H, Snods (S), Head_Buf, 8, E);
-         if E /= None then
-            Error := E;
-            return;
-         end if;
-         Parse_Snod_Head (Head_Buf, Head_Buf'First, S_Count, E);
-         if E /= None then
-            Error := E;
-            return;
-         end if;
-         Read_Exact
-           (H, Snods (S), Snod_Buf, Snod_Node_Bytes (S_Count, S_Off), E);
-         if E /= None then
-            Error := E;
-            return;
-         end if;
-         for I in 0 .. S_Count - 1 loop
-            declare
-               Name_Off : Unsigned_64;
-               Hdr_Addr : File_Offset;
-               Cache    : Unsigned_8;
-               Want     : Natural;
-            begin
-               Snod_Entry
-                 (Snod_Buf, Snod_Buf'First, I, S_Count, S_Off,
-                  Name_Off, Hdr_Addr, Cache, E);
-               if E /= None then
-                  Error := E;
-                  return;
-               end if;
-               if Cache = 2 then
-                  Error := Unsupported;
-                  return;
-               end if;
-               if Hdr_Addr = Unsigned_64'Last then
-                  Error := Unsupported;
-                  return;
-               end if;
-               if Name_Off > Heap_Hd.Data_Size then
-                  Error := Bad_Offset;
-                  return;
-               end if;
-               if Name_Off > Unsigned_64'Last - Heap_Hd.Data_Addr then
-                  Error := Bad_Offset;
-                  return;
-               end if;
-               Want := Name_Read;
-               if Unsigned_64 (Want) > Heap_Hd.Data_Size - Name_Off then
-                  Want := Natural (Heap_Hd.Data_Size - Name_Off);
-               end if;
-               if Want = 0 then
-                  Error := Truncated;
-                  return;
-               end if;
-               Read_Exact
-                 (H, Heap_Hd.Data_Addr + Name_Off, Seg_Buf, Want, E);
-               if E /= None then
-                  Error := E;
-                  return;
-               end if;
-               Heap_Name (Seg_Buf (1 .. Buffer_Index (Want)),
-                 Name_Buf, Name_Len, E);
-               if E /= None then
-                  Error := E;
-                  return;
-               end if;
-               if Total = Max_Links then
-                  Error := Unsupported;
-                  return;
-               end if;
-               Total := Total + 1;
-               Links (Total).Len := Name_Len;
-               Links (Total).Header_Addr := Hdr_Addr;
-               for C in 1 .. Name_Len loop
-                  Links (Total).Name (C) :=
-                    Character'Val (Name_Buf (Buffer_Index (C)));
-               end loop;
-            end;
-         end loop;
-      end loop;
-
-      Count := Total;
-      Error := None;
+         Error := None;
+      end;
    end List_Group;
 
    procedure Find_Link_Any
@@ -1051,27 +1734,34 @@ package body Hdf5_Spot.Groups is
          return;
       end if;
 
-      declare
-         L_Arr : Link_Array;
-         L_Num : Natural;
-      begin
-         List_Group
-           (H, Header_Addr, S_Off, S_Len, L_Arr, L_Num, E);
-         if E /= None then
-            Error := E;
-            return;
-         end if;
-         Error := Not_Found;
-         for L in 1 .. L_Num loop
-            if L_Arr (L).Len = Name'Length
-              and then L_Arr (L).Name (1 .. L_Arr (L).Len) = Name
-            then
-               Target := L_Arr (L).Header_Addr;
-               Error := None;
+      if Has_Info then
+         declare
+            L_Arr : Link_Array;
+            L_Num : Natural;
+         begin
+            List_Group
+              (H, Header_Addr, S_Off, S_Len, L_Arr, L_Num, E);
+            if E /= None then
+               Error := E;
                return;
             end if;
-         end loop;
-      end;
+            Error := Not_Found;
+            for L in 1 .. L_Num loop
+               if L_Arr (L).Len = Name'Length
+                 and then L_Arr (L).Name (1 .. L_Arr (L).Len) = Name
+               then
+                  Target := L_Arr (L).Header_Addr;
+                  Error := None;
+                  return;
+               end if;
+            end loop;
+         end;
+         return;
+      end if;
+
+      Find_Symbol_Link
+        (H, Header_Addr, S_Off, S_Len, Name, Target, E);
+      Error := E;
    end Find_Link_Any;
 
    procedure Resolve_Path

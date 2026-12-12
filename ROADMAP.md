@@ -4,7 +4,7 @@ Silver is the starting point, not the end state. Tests ship from day one.
 Each entry below moves the contract in `SPECIFICATION.md` and records the
 delta in `CHANGELOG.md` in the same change.
 
-## Works today (v0.14.0)
+## Works today (v0.15.0)
 
 - Superblock parse: versions 0/2/3, sizes of offsets/lengths 2/4/8.
   Superblock v2 write with Jenkins checksum.
@@ -63,8 +63,8 @@ delta in `CHANGELOG.md` in the same change.
   `hdf5_last_error`, `hdf5_list_names`, `hdf5_list_attrs`,
   `hdf5_attr_size`, `hdf5_read_attr`, `hdf5_write_dataset_file`,
   `hdf5_write_multi_file` (+ `include/hdf5_spot.h`).
-- AUnit suites (88 routines) via `alr test`; E2E oracle
-  (`tests/e2e_oracle.sh`, 110 checks) green against `h5import` +
+- AUnit suites (91 routines) via `alr test`; E2E oracle
+  (`tests/e2e_oracle.sh`, 120 checks) green against `h5import` +
   `h5py` fixtures, our own written files, chunked/filtered fixtures,
   and `libver='latest'` fixtures (v2 headers, compact/OCHK groups,
   track-order/times, dataspace/filter v2, Single Chunk and Fixed
@@ -74,7 +74,11 @@ delta in `CHANGELOG.md` in the same change.
   paged Fixed Arrays, Extensible Arrays with secondary/paged blocks,
   v2 B-tree chunk indexes, partial edges, sparse fill values,
   >1 MiB unfiltered chunks, and corrupted FA/EA/BT2 headers).
-- Differential compat oracle (`tests/compat.sh`, 79 checks, CI
+- Old-style (symbol-table) groups stream through an unbounded cursor:
+  300- and 10,000-link fixtures list in lexicographic order, path
+  lookup descends the B-tree by key, the C listing reports the exact
+  total, and corrupt depth/node/child-level cases are refused.
+- Differential compat oracle (`tests/compat.sh`, 81 checks, CI
   `compat` job) green: Ada/C/h5py producers (including latest-format
   and dense storage) crossed with our/h5dump/h5py readers, plus the
   C streaming-count check.
@@ -83,8 +87,8 @@ delta in `CHANGELOG.md` in the same change.
 ## Does NOT work yet
 
 Compact datasets, dense (fractal-heap) **writes**, filtered fractal
-heaps, shared header messages, old-style group streaming above 256
-links, writer multi-leaf/partial-edge/streaming chunked writes,
+heaps, shared header messages, compact-link groups above 256 links,
+writer multi-leaf/partial-edge/streaming chunked writes,
 big-endian data, variable-length/compound/enum datatypes, attributes
 on existing files, and symbolic links. Reads of unsupported structures return
 `Unsupported`, never a misread; the writer refuses them before
@@ -114,15 +118,13 @@ emitting a byte.
 - **Shared datatype/dataspace references** inside attribute
   messages.
 
-### Read coverage still to come (v0.14.0+)
+### Read coverage still to come (v0.16.0+)
 
 Each of these is one milestone, promoted from `Unsupported` only
 with its own oracle fixtures:
 
 - **Dense storage writes**: fractal-heap direct/indirect block
   emission plus version-2 B-tree insertion (v1 gap).
-- **Old-style group streaming**: `List_Group` still caps symbol-table
-  groups at 256 links; dense groups are already uncapped.
 - **Compact datasets**: layout v3 class 0, inline size + data at
   `body+4`, and a `Dataset_View` inline cursor. Fixtures: h5py
   low-level `dcpl.set_layout(h5py.h5d.COMPACT)`.
@@ -130,7 +132,7 @@ with its own oracle fixtures:
   references, currently `Unsupported`. Fixtures: h5py committed
   types and shared attribute descriptions.
 
-## Phases (v0.14.0 complete)
+## Phases (v0.15.0 complete)
 
 - v0.5.0: write path (v2 superblock + one contiguous dataset per
   file), layout planner, three structural lessons (K-sized nodes,
@@ -173,12 +175,14 @@ with its own oracle fixtures:
   source files, C header, C functions, and C error constants renamed
   from `HD5` to `HDF5`. No behavioral change; the pre-1.0 C ABI break
   is documented in `CHANGELOG.md`.
-- v0.15.0: read parity — compact datasets, committed
-  datatype/dataspace references, and old-style group streaming above
-  256 links.
-- v0.16.0: writer scale-up — partial-edge chunks, multi-leaf/deep v1
+- v0.15.0: old-style group parity — unbounded symbol-table cursor,
+  exact count pass, key-directed path descent, C listing exact total,
+  byte-derived node caps, and 300/10,000-link differential fixtures.
+- v0.16.0: read parity remainder — compact datasets and committed
+  datatype/dataspace references.
+- v0.17.0: writer scale-up — partial-edge chunks, multi-leaf/deep v1
   chunk B-tree, streaming chunk values, larger bounded metadata.
-- v0.17.0: streamed write metadata for unbounded chunk counts and
+- v0.18.0: streamed write metadata for unbounded chunk counts and
   dense/fractal-heap writes.
 - v1.0.0: stabilized C ABI, proof level above Silver on the parsing core,
   500 TiB streaming soak tests.

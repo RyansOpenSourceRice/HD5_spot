@@ -146,7 +146,7 @@ package body Writer_Cases is
       Assert (Error = None, "encode ok, got " & Error'Image);
       Assert (Last = 544, "K-sized node");
       Assert (Buf (1 .. 4) = Btree_Signature, "TREE sig");
-      Parse_Btree_Head (Buf, Buf'First, Head, Error);
+      Parse_Btree_Head (Buf, Buf'First, 8, 8, Head, Error);
       Assert (Error = None, "reader parses it");
       Assert (Head.Node_Type = 0 and then Head.Level = 0
         and then Head.Entries_Used = 1, "leaf, one entry");
@@ -170,7 +170,7 @@ package body Writer_Cases is
       Assert (Error = None, "encode ok, got " & Error'Image);
       Assert (Last = 328, "K-sized node");
       Assert (Buf (1 .. 4) = Snod_Signature, "SNOD sig");
-      Parse_Snod_Head (Buf, Buf'First, Count, Error);
+      Parse_Snod_Head (Buf, Buf'First, 8, Count, Error);
       Assert (Error = None and then Count = 1, "one entry");
       Snod_Entry (Buf, Buf'First, 0, 1, 8, Name_Off, Hdr, Cache, Error);
       Assert (Error = None, "entry parses");

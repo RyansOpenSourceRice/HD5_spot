@@ -424,5 +424,30 @@ PYDEN
   fi
 fi
 
+# ---- 9. old-style symbol-table group above 256 links --------------
+if python3 -c "import h5py" >/dev/null 2>&1; then
+  python3 - "$TMP/sym_ref.h5" <<'PYSYM'
+import h5py, numpy as np, sys
+with h5py.File(sys.argv[1], "w", libver="earliest") as f:
+    d = f.create_dataset("d", data=np.arange(4, dtype="<i4"))
+    g = f.create_group("g")
+    for i in range(10000):
+        g["link_%05d" % i] = d
+PYSYM
+  "$BIN/list_group" "$TMP/sym_ref.h5" /g > "$TMP/got_sym.txt"
+  python3 -c "import h5py; print('\n'.join(sorted(h5py.File('$TMP/sym_ref.h5','r')['g'].keys())))" > "$TMP/want_sym.txt"
+  if cmp -s "$TMP/got_sym.txt" "$TMP/want_sym.txt"; then
+    ok "our/h5py agree 10000 symbol links"
+  else
+    no "our/h5py agree 10000 symbol links"
+  fi
+  if "$BIN/e2e_c_list" "$TMP/sym_ref.h5" /g 10000 \
+       link_00000 link_09999; then
+    ok "C API exact symbol count"
+  else
+    no "C API exact symbol count"
+  fi
+fi
+
 echo "compat: $pass passed, $fail failed"
 exit "$fail"
