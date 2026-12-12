@@ -1,4 +1,4 @@
-# DESIGN — hdf5_spot v0.14.0
+# DESIGN — hdf5_spot v0.15.0
 
 Audience: the next maintainer re-deriving the architecture. `SPECIFICATION.md`
 is the contract; this file is the reasoning. `ROADMAP.md` is the direction.
@@ -33,7 +33,8 @@ offset arithmetic guarded against 64-bit wrap in the SPARK contracts.
 - `Groups`: `SPARK_Mode => Off`. It orchestrates I/O between SPARK
   parsing steps (header size probe, exact block read, parse, repeat).
   Every address is range-checked before the read that uses it, cycles
-  are cut by the node cap, depth by `Max_Tree_Depth`. The walk logic is
+  are cut by requiring each child level to be exactly one less than its
+  parent and by `Max_Tree_Depth`. The walk logic is
   straight-line and bounded; the proofs stay where the byte-level
   invariants live (the `Symbol` parsers).
 - `C_API`: `SPARK_Mode => Off`. C pointers, NUL-terminated strings, and
@@ -563,6 +564,45 @@ zero unproved, peak engine RSS 4.4 GiB under the hard 6 GiB cap.
 The proof cost grew because the new pure parsers add per-field
 checks on file-derived sizes; the strong contracts keep the
 traversal in the SPARK-Off cursor out of the proof.
+
+## Old-style groups: measured facts and layering (v0.15.0)
+
+Measured with h5py 3.16 / HDF5 2.0 on default (`libver='earliest'`)
+files before the cursor was written:
+
+- Superblock group leaf K = 4, internal K = 16; 10,000 hard links
+  produce a depth-2 tree with 95 B-tree nodes, 28 entries in a full
+  internal node, 2,499 SNODs, 8 symbols in a full SNOD, and a
+  180,224-byte local heap.
+- A 300-link group produces a depth-1 tree with a 3-entry root and
+  28-entry leaves. Link names are emitted in lexicographic order even
+  though B-tree keys are heap offsets; comparisons are by name text.
+- Node byte size is `8 + 2*S_Off + (Used+1)*S_Len + Used*S_Off`; SNOD
+  size is `8 + Count*(2*S_Off+24)`. With 8-byte offsets/lengths the
+  64 KiB budget allows 4,094 B-tree entries and 1,638 SNOD entries,
+  far above the default K values but bounded for adversarial files.
+
+The cursor keeps a stack of `(address, level, used, next)` frames
+bounded by `Max_Tree_Depth` (64), one B-tree node buffer and one SNOD
+buffer at `Max_Node_Bytes` (64 KiB), and a 257-byte heap-name read.
+`Next_Link` walks leaves left-to-right and SNOD entries in order; it
+never stores a link list. `Open_Links` first counts links by reading
+B-tree nodes and 8-byte SNOD heads only, so the C `count` is exact
+without a second full name pass. Child levels must be exactly one
+less than the parent, which cuts cycles structurally.
+
+Path lookup is key-directed: binary-search the node keys by name,
+descend, then scan the selected SNOD. `List_Group` remains the
+bounded 256-entry convenience array and is implemented on the same
+cursor. Layering: `Hdf5_Spot.Symbol` stays pure SPARK-On for node
+arithmetic and header/SNOD parsing; `Groups` stays SPARK-Off for the
+I/O and stack traversal.
+
+A cold gate after v0.15.0: flow 551 checks, Silver 3,482 checks,
+zero unproved. The sampler is now project-scoped (it matches process
+paths against the repository root), so a concurrent unrelated proof
+job no longer inflates the reported peak; the project’s peak engine
+RSS was 2,181 MiB against the 6 GiB per-tool address-space cap.
 
 ## Chunked reads: measured facts and layering (v0.13.0)
 

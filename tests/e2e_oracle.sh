@@ -2,7 +2,7 @@
 # Copyright 2026 Ryan
 # SPDX-License-Identifier: Apache-2.0
 #
-# End-to-end oracle for hdf5_spot v0.14.0: build fixtures with h5import
+# End-to-end oracle for hdf5_spot v0.15.0: build fixtures with h5import
 # and h5py (including libver='latest' version-2 headers, compact and
 # dense links/attributes, every modern chunk index family, partial
 # edges, sparse fill values, and checksums), then check list_group /
@@ -929,6 +929,113 @@ PYCORRUPT
   done
 else
   echo "skip: python3+h5py absent, chunk-index oracle skipped"
+fi
+
+# ---- old-style groups above 256 links (v0.15.0) ----
+if command -v python3 >/dev/null 2>&1 &&
+   python3 -c "import h5py" >/dev/null 2>&1; then
+  python3 - "$TMP" <<'PYSYM'
+import sys, h5py, numpy as np
+t = sys.argv[1]
+for name, count in (("sym300", 300), ("sym10k", 10000)):
+    with h5py.File(t + "/" + name + ".h5", "w", libver="earliest") as f:
+        d = f.create_dataset("d", data=np.arange(4, dtype="<i4"))
+        g = f.create_group("g")
+        for i in range(count):
+            g["link_%05d" % i] = d
+PYSYM
+
+  "$BIN/list_group" "$TMP/sym300.h5" /g > "$TMP/sym300.got"
+  if [ "$(wc -l < "$TMP/sym300.got")" -eq 300 ]; then
+    ok "symbol group 300 links"
+  else
+    no "symbol group 300 links"
+  fi
+  python3 -c "import h5py; print('\n'.join(sorted(h5py.File('$TMP/sym300.h5')['g'].keys())))" \
+    > "$TMP/sym300.want"
+  if cmp -s "$TMP/sym300.got" "$TMP/sym300.want"; then
+    ok "symbol group 300 order matches h5py"
+  else
+    no "symbol group 300 order matches h5py"
+  fi
+
+  "$BIN/list_group" "$TMP/sym10k.h5" /g > "$TMP/sym10k.got"
+  if [ "$(wc -l < "$TMP/sym10k.got")" -eq 10000 ] &&
+     [ "$(head -1 "$TMP/sym10k.got")" = "link_00000" ] &&
+     [ "$(tail -1 "$TMP/sym10k.got")" = "link_09999" ]; then
+    ok "symbol group 10000 links"
+  else
+    no "symbol group 10000 links"
+  fi
+
+  python3 -c "import struct,sys; sys.stdout.buffer.write(struct.pack('<4i',0,1,2,3))" \
+    > "$TMP/sym_want.bin"
+  for p in link_00000 link_05000 link_09999; do
+    if "$BIN/read_dataset" "$TMP/sym10k.h5" "/g/$p" > "$TMP/sym_$p.bin" &&
+       cmp -s "$TMP/sym_$p.bin" "$TMP/sym_want.bin"; then
+      ok "symbol path $p"
+    else
+      no "symbol path $p"
+    fi
+  done
+
+  if "$BIN/e2e_c_list" "$TMP/sym10k.h5" /g 10000 \
+       link_00000 link_09999; then
+    ok "C symbol listing 10000 exact"
+  else
+    no "C symbol listing 10000 exact"
+  fi
+
+  python3 - "$TMP" <<'PYBAD'
+import struct, sys
+t = sys.argv[1]
+src = open(t + "/sym300.h5", "rb").read()
+root = None
+i = 0
+while True:
+    j = src.find(b"TREE", i)
+    if j < 0:
+        break
+    if src[j + 5] == 1:
+        root = j
+        break
+    i = j + 4
+assert root is not None
+child = struct.unpack_from("<Q", src, root + 32)[0]
+
+d = bytearray(src)
+d[root + 5] = 200
+open(t + "/sym_bad_level.h5", "wb").write(d)
+
+d = bytearray(src)
+d[root + 6:root + 8] = struct.pack("<H", 65535)
+open(t + "/sym_bad_used.h5", "wb").write(d)
+
+d = bytearray(src)
+d[child + 5] = 3
+open(t + "/sym_bad_child.h5", "wb").write(d)
+PYBAD
+
+  if "$BIN/list_group" "$TMP/sym_bad_level.h5" /g 2>&1 |
+       grep -q "UNSUPPORTED"; then
+    ok "corrupt symbol depth refused"
+  else
+    no "corrupt symbol depth refused"
+  fi
+  if "$BIN/list_group" "$TMP/sym_bad_used.h5" /g 2>&1 |
+       grep -q "UNSUPPORTED"; then
+    ok "corrupt symbol node cap refused"
+  else
+    no "corrupt symbol node cap refused"
+  fi
+  if "$BIN/list_group" "$TMP/sym_bad_child.h5" /g 2>&1 |
+       grep -q "BAD_LAYOUT"; then
+    ok "corrupt symbol child level refused"
+  else
+    no "corrupt symbol child level refused"
+  fi
+else
+  echo "skip: python3+h5py absent, symbol-group oracle skipped"
 fi
 
 echo "e2e: $pass passed, $fail failed"

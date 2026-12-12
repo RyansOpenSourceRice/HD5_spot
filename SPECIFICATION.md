@@ -1,4 +1,4 @@
-# SPECIFICATION — hdf5_spot v0.14.0
+# SPECIFICATION — hdf5_spot v0.15.0
 
 Authoritative behavioral contract. `DESIGN.md` explains why; this file says what.
 `ROADMAP.md` records what is planned. Change the behavior → update this file
@@ -40,7 +40,9 @@ crate/GPR `hdf5_spot`.
   extensible-array, v2 B-tree, paged Fixed Array, and other-filtered
   datasets are Unsupported.
 - Old-style groups: symbol-table message (0x0011), version-1 group
-  B-trees, SNOD nodes, local heaps, link-name extraction.
+  B-trees, SNOD nodes, local heaps, link-name extraction. Listing and
+  path lookup stream through a depth-bounded cursor with no link-count
+  cap; `List_Group`/`Link_Array` remain bounded convenience APIs.
 - New-style groups: Link Info (0x0002) with undefined dense-storage
   addresses, Group Info (0x000A), and compact hard-link messages
   (0x0006). Dense link storage, soft/external/user-defined links, and
@@ -95,8 +97,8 @@ crate/GPR `hdf5_spot`.
   empty groups, writer group-link and metadata caps (8 groups,
   8 datasets, 8 links/group, 64 KiB metadata), symbolic links
   (whole-group Unsupported on encounter), old-style group descent
-  beyond Max_Tree_Depth levels or Max_Tree_Nodes nodes, old-style
-  groups above Max_Links entries, objects above Max_Attrs
+  beyond Max_Tree_Depth levels or nodes above Max_Node_Bytes,
+  compact-link groups above Max_Links entries, objects above Max_Attrs
   attributes, names above
   Max_Name_Len/Max_Attr_Name bytes, attribute messages above 1024
   bytes, non-attribute messages above 1024 bytes for dataset/group
@@ -114,9 +116,10 @@ crate/GPR `hdf5_spot`.
 - C ABI error codes (`Hdf5_Spot.C_API`): `HDF5_OK` = 0 through
   `HDF5_NOT_FOUND` = 13, in `Error_Kind` declaration order. New codes
   are appended, never inserted, so existing codes stay stable.
-- Caps: `Max_Links` = 256 (entries per group listing, per B-tree node,
-  per SNOD), `Max_Name_Len` = 256, `Max_Tree_Nodes` = 64,
-  `Max_Tree_Depth` = 8, `Header_Chunk` = 4096, `Max_Components` = 8
+- Caps: `Max_Links` = 256 (bounded `List_Group` array only),
+  `Max_Name_Len` = 256, `Max_Node_Bytes` = 65536 (per B-tree or SNOD
+  node), `Max_Tree_Nodes` = 64, `Max_Tree_Depth` = 64,
+  `Header_Chunk` = 4096, `Max_Components` = 8
   path components of `Max_Comp_Len` = 255 bytes, `Max_Attrs` = 64
   attributes per object, `Max_Attr_Name` = 256, `Max_Attr_Data` = 64
   value bytes, `Max_Attr_Msg` = 1024 message bytes,
@@ -255,9 +258,19 @@ crate/GPR `hdf5_spot`.
 11. No unit loads a whole file. Metadata parses take caller chunks;
     element reads are caller-planned segments. A 500 TiB file uses the
     same code path as a 5 KiB file, bounded by caller chunk size.
-12. Group listing walks old-style B-tree nodes (bounded by
-    `Max_Tree_Nodes` and `Max_Tree_Depth`), SNOD entries, and the
-    local heap, resolving each link name from the heap data segment.
+12. Old-style group listing streams through a depth-bounded cursor:
+    the B-tree stack holds at most `Max_Tree_Depth` frames, each node
+    is read into a `Max_Node_Bytes` buffer, one SNOD and one name are
+    current at a time, and no per-link storage is allocated. Nodes
+    yield in lexicographic order; names resolve from the local heap.
+    `List_Group` remains the bounded 256-entry convenience array.
+    Path lookup descends by key comparison (binary search over node
+    keys, then a SNOD scan) instead of listing the group, so one
+    lookup is independent of the number of links. A node above
+    `Max_Node_Bytes`, a depth above `Max_Tree_Depth`, or a child level
+    that is not exactly one less than its parent is `Unsupported` or
+    `Bad_Layout`, never a misread. The exact link count comes from an
+    O(n) node/SNOD-head pass.
     New-style groups are listed from their compact link messages when
     Link Info reports undefined dense-storage addresses. A defined
     fractal heap and name index select dense storage: the name index
@@ -417,14 +430,16 @@ crate/GPR `hdf5_spot`.
 18b. The C listing calls stream dense storage: `hdf5_list_names` and
     `hdf5_list_attrs` emit NUL-separated names until `cap`, then
     return `HDF5_NO_SPACE` with `*count` still reporting the exact
-    total from the B-tree header (or the compact/old-style walk). A
+    total from the B-tree header (or the symbol count pass; compact
+    links use the bounded array). A
     total above `int'Last` is `HDF5_UNSUPPORTED` because the C count
     is an `int`. The Ada `List_Group`/`List_Attributes` arrays remain
     bounded convenience calls (`Max_Links` = 256, `Max_Attrs` = 64);
     the unbounded Ada API is the cursor/visitor pair. Old-style
-    (symbol-table) groups above `Max_Links` remain bounded in this
-    release and are a documented v1 gap; dense storage has no count
-    cap.
+    symbol-table groups now have no count cap: `Open_Links` returns
+    `Link_Symbol`, `Next_Link` streams, and `Total` is the exact count
+    from the node/SNOD-head pass. Compact-link groups above
+    `Max_Links` remain bounded in this release.
 18c. Dense storage is not written. The writer still emits only
     compact links and inline attributes; dense/fractal-heap emission
     is a later milestone.
@@ -455,6 +470,15 @@ crate/GPR `hdf5_spot`.
     constants are `HDF5_*`. The file format, error meanings, and
     supported subsets are unchanged. This is a breaking pre-1.0 C ABI
     change; bindings must update their include path and symbols.
+22. Public API changes in v0.15.0: added `Groups.Link_Kind`
+    (`Link_Compact`, `Link_Dense`, `Link_Symbol`) and the
+    `Open_Links` overload returning it; the existing `Dense` overload
+    is retained and now also initialises symbol cursors and reports
+    their exact `Total`. `Symbol` adds `Max_Node_Bytes`,
+    `Max_Btree_Entries`, and `Max_Snod_Entries`; `Parse_Btree_Head`
+    takes `S_Off`/`S_Len`, `Parse_Snod_Head` takes `S_Off`, and
+    `Max_Tree_Depth` is 64. The C ABI is unchanged; `hdf5_list_names`
+    reports the exact symbol-group total and keeps `HDF5_NO_SPACE`.
 
 18. Silver (absence of run-time errors) is the starting point, proven
     with `gnatprove --mode=silver --level=2 --checks-as-errors=on`.
@@ -475,7 +499,7 @@ crate/GPR `hdf5_spot`.
 
 `alr build`, `scripts/prove.sh` (flow + Silver under a hard memory
 cap, logs in `proof/logs/`), AUnit suites via `alr test` (Superblock + Streaming +
-Symbol + Attributes + Writer + Chunked + Modern + Dense + Chunk_Index: 88 routines on synthetic structures
+Symbol + Attributes + Writer + Chunked + Modern + Dense + Chunk_Index: 91 routines on synthetic structures
 plus temp-file round trips), `gnatprove --mode=silver --level=2`
 with zero unproved checks, and the E2E oracle
 (`tests/e2e_oracle.sh`): dataset fixtures generated with `h5import`,

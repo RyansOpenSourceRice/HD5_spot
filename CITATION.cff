@@ -7,7 +7,7 @@ authors:
     affiliation: RyansOpenSourceRice
 repository-code: https://github.com/RyansOpenSourceRice/HDF5_spot
 license: Apache-2.0
-version: 0.14.0
+version: 0.15.0
 date-released: 2026-12-11
 keywords:
   - hdf5

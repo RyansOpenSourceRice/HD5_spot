@@ -5,6 +5,54 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-11
+
+### Added
+
+- Old-style (symbol-table) groups are no longer capped at 256 links.
+  `Groups.Open_Links` now returns a `Link_Kind` and initialises an
+  unbounded symbol-table cursor for `Link_Symbol`; `Next_Link` streams
+  names in lexicographic B-tree/SNOD order with a depth-bounded stack,
+  two 64 KiB node buffers, and no per-link storage.
+- `Groups.Open_Links` reports the exact symbol-table link count through
+  an O(n) node/SNOD-head pass. `hdf5_list_names` uses it, so the C
+  listing reports the true total and returns `HDF5_NO_SPACE` with that
+  count when the caller buffer is short.
+- `Groups.Resolve_Path` descends old-style B-trees by key comparison
+  (binary search over node keys, heap-name comparison, then a SNOD
+  scan), so lookups no longer list the whole group.
+- `Symbol` node limits are byte-derived from `Max_Node_Bytes` =
+  65,536: `Max_Btree_Entries`, `Max_Snod_Entries`, and a depth cap of
+  64. B-tree and SNOD nodes above that budget are `Unsupported`.
+- AUnit coverage for byte-derived node caps, 300-entry B-tree/SNOD
+  nodes, over-budget rejection, and 300/10,000-link E2E fixtures with
+  h5py differential listing, first/middle/last path reads, C exact
+  counts, and corrupt depth/node/child-level negatives.
+
+### Changed
+
+- `Symbol.Max_Tree_Depth` is 64 (was 8); `Parse_Btree_Head` now takes
+  `S_Off`/`S_Len`, and `Parse_Snod_Head` takes `S_Off`, so caps are
+  checked per node rather than against a global 256-entry limit.
+- `List_Group` remains the bounded convenience array (256 links) and
+  now uses the cursor internally. Dense and compact-link storage
+  behavior is unchanged.
+- `Groups.Open_Links`’s original `Dense : out Boolean` form is kept
+  and now also initialises symbol cursors and reports their exact
+  `Total`.
+
+### Verification
+
+- AUnit 91/91; E2E oracle 120/120; differential compat 81/81.
+- Proof: flow 551 checks, Silver 3,482 checks, zero unproved,
+  project-scoped peak engine RSS 2,181 MiB under the 6 GiB per-tool
+  cap.
+
+### Out of scope
+
+- Compact datasets and shared/committed datatype/dataspace messages
+  move to v0.16.0. Compact-link groups above 256 links remain bounded.
+
 ## [0.14.0] - 2026-12-11
 
 ### Changed

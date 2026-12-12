@@ -23,6 +23,7 @@ package body Hdf5_Spot.C_API is
      new System.Address_To_Access_Conversions (Dim_C_Array);
 
    use type System.Address;
+   use type Hdf5_Spot.Groups.Link_Kind;
    use Interfaces.C.Strings;
 
    Msg : aliased char_array := [0 .. 127 => nul];
@@ -199,7 +200,7 @@ package body Hdf5_Spot.C_API is
       Super  : Hdf5_Spot.Superblock.Superblock_View;
       H_Addr : File_Offset;
       C      : Hdf5_Spot.Groups.Link_Cursor;
-      Dense  : Boolean;
+      Kind   : Hdf5_Spot.Groups.Link_Kind;
       Total  : Unsigned_64;
       E      : Error_Kind;
       Dst_Off : Storage_Offset := 0;
@@ -244,7 +245,7 @@ package body Hdf5_Spot.C_API is
             Hdf5_Spot.Groups.Open_Links
               (Hdf5_Spot.Stream_File.Handle (H), H_Addr,
                Super.Size_Of_Offsets, Super.Size_Of_Lengths,
-               C, Dense, Total, E);
+               C, Kind, Total, E);
          end if;
       exception
          when others =>
@@ -255,7 +256,7 @@ package body Hdf5_Spot.C_API is
          return To_C_Error (E);
       end if;
 
-      if not Dense then
+      if Kind = Hdf5_Spot.Groups.Link_Compact then
          declare
             Links : Hdf5_Spot.Groups.Link_Array;
             Found : Natural;

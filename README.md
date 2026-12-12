@@ -31,9 +31,11 @@ is SPARK Silver plus tests — not the end state.
 > Dense writes, filtered fractal heaps, other filters, compact
 > datasets, shared messages, array/string attributes, empty groups,
 > and writer over-cap files are reported as `Unsupported`, never
-> misread. Dense group/attribute reads and chunked dataset reads are
-> streamed without a count cap; the C listing calls report the exact
-> total even when the caller buffer is short.
+> misread. Dense group/attribute reads, old-style symbol-table groups
+> of any size, and chunked dataset reads are streamed without a count
+> cap; the C listing calls report the exact total even when the caller
+> buffer is short. `List_Group` remains a bounded 256-link convenience
+> array; the unbounded path is `Open_Links`/`Next_Link`.
 > See `ROADMAP.md` for what works, what does not, and what is planned.
 
 ## Why this shape
